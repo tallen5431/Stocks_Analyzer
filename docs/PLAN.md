@@ -58,7 +58,7 @@ Design choices:
 | Option | Effort | Risk | Verdict |
 |---|---|---|---|
 | **CSV import** of the account activity report | Low | None: no credentials, read-only | **Phase 1 (built)** |
-| Unofficial API via `robin_stocks` (username + password + MFA) | Medium | Unofficial and may break; stores a session token for your brokerage on the server; ToS gray area | Optional Phase 3, read-only, behind an explicit opt-in |
+| Unofficial API via `robin_stocks` (username + password + device approval) | Medium | Unofficial and may break; the stored token has full account access; ToS gray area | Step 4, read-only by whitelist, opt-in (see below) |
 | Official Robinhood API | — | Robinhood's official API covers crypto only, not equities | Not applicable today |
 | Aggregators (Plaid, SnapTrade) | Medium | Third-party account and cost | Only if you want several brokers |
 
@@ -77,23 +77,98 @@ transaction history.
 - [x] Robinhood activity CSV and simple holdings CSV import (average cost, realized P/L, dividends)
 - [x] Offline test suite (15 tests)
 
-### Phase 2: make it daily-useful
-- [ ] **Access token** (`STOCKS_APP_TOKEN`), because portfolio data shouldn't be readable by anyone on the LAN
-- [ ] **Scheduled refresh** after the US close (about 4:30pm ET, weekdays), so data is fresh without clicking
-- [ ] **Incremental downloads** (fetch only bars newer than the cache) to make refreshes take seconds
-- [ ] Fundamentals in the screener: market cap, P/E, dividend yield, next earnings date (yfinance `.info` or calendar, cached daily)
-- [ ] Portfolio vs SPY performance chart, and "what you own is X% tech vs the index's Y%" comparison
-- [ ] Saved screens (for example "uptrend + RSI < 40 pullback") and CSV export
+### Next phases, ranked by value added
 
-### Phase 3: optional, higher effort
-- [ ] Alerts (price crosses SMA, RSI thresholds, earnings tomorrow on a holding) via ntfy, Pushover or email
-- [ ] Simple backtester for the signal rules against SPY buy-and-hold
-- [ ] Opt-in read-only Robinhood sync via `robin_stocks`, with the token stored outside the repo
-- [ ] Market breadth history (percent above 200D over time) and an advance/decline line
+Ordered by what most improves decisions per hour of work. Each step builds on the
+one before it.
+
+| # | Step | Value | Effort | Needs |
+|---|---|---|---|---|
+| 2 | **App access token** (`STOCKS_APP_TOKEN`) | Required before any brokerage access | S | — |
+| 3 | **Options in the CSV import**: grade your own trades | Highest. Shows what actually works for you | M | Nothing new |
+| 4 | **Robinhood read-only session** (see below) | Real-time chains with Greeks, plus live positions | M | Step 2 |
+| 5 | **Options tab**: IV vs. realized volatility, IV rank, expected move, liquidity, event warnings | Stops overpaying for premium | M | Step 4 (or yfinance, delayed) |
+| 6 | **Trade calculator**: breakeven, max loss, probability of profit/touch, theta per day, P/L curve | Better entries and sizing | M | Step 5 |
+| 7 | **Open-position monitor**: live P/L, Greeks, days to expiry, "50% of max profit" and "breakeven breached" flags | Better exits | S | Step 4 |
+| 8 | **Scheduled refresh and IV history**: snapshot IV daily so IV rank becomes your own data | Accurate IV rank | S | Step 4 |
+| 9 | **Alerts** (ntfy or Pushover) for the step 7 flags and earnings-before-expiry | Acting in time | S | Step 7 |
+| 10 | **Rule backtests** on the IV history collected by step 8 | Validates strategies before risking money | L | Months of step 8 data, or a paid history feed |
+
+#### Step 3: grading your options history
+Robinhood's activity report already lists options trades. Codes: `BTO` (buy to open),
+`STC` (sell to close), `STO` (sell to open), `BTC` (buy to close), `OEXP` (expired),
+`OASGN` (assigned), `OEXCS` (exercised). The Description field carries the contract,
+for example `SPY 11/29/2024 Put $590.00`.
+
+- Match opens to closes or expiries, giving one row per round trip: P/L, holding time,
+  and days to expiry at entry.
+- Report results by bought vs. sold, call vs. put, days to expiry (0, 1–7, 8–30, 30+),
+  underlying, and weekday.
+- Report win rate, average win and loss, expectancy per trade, largest loss, and how
+  often bought contracts expire worthless.
+
+#### Step 4: Robinhood read-only session
+Robinhood has no official stock or options API. The common route is the unofficial
+[`robin_stocks`](https://github.com/jmfernandes/robin_stocks) library, which uses the
+same API as Robinhood's website.
+
+How its login works (checked against the code of version 3.4.0):
+- `rh.login(username, password)` posts your credentials. Robinhood answers with a
+  device verification: approve the push notification in the Robinhood app, or type
+  an SMS or email code. You get about 2 minutes.
+- On success it saves the access token, refresh token and a device ID to a pickle
+  file, `~/.tokens/robinhood.pickle` by default (override with `pickle_path`). Later
+  calls reuse the file without your password, until the token expires.
+- The token is requested for 1 day by default (`expiresIn=86400`). The library does
+  not use the refresh token on its own. Once the token expires, you log in again and
+  re-approve on your phone. Requesting a longer `expiresIn` may or may not be honored.
+  Test it.
+
+**The token is not read-only.** It grants the same access as your Robinhood login,
+trading and transfers included. The app's protection is that it simply contains no
+order code. That makes these safeguards mandatory:
+
+1. **Interactive, one-time login from a terminal** on the server (over SSH or the
+   console): `.venv/bin/python -m app.rh_login`. You type your password there, and it
+   is never stored or sent to the browser.
+2. **Never store your password or your authenticator (TOTP) secret** on the server.
+   Storing the secret would allow unattended re-login, but it turns 2-factor into
+   1-factor for anyone who gets the file. Re-approving on your phone once a day (or
+   less often, if a longer expiry is honored) is the price.
+3. **Token file outside the repo**: `data/secrets/robinhood.pickle`, `chmod 600`, under
+   the git-ignored data dir. Python pickles can run code when loaded, so nothing else
+   may be able to write to that file.
+4. **A whitelist wrapper** (`app/robinhood.py`) that imports only read functions:
+   - `get_open_stock_positions`, `get_open_option_positions`, `build_holdings`
+   - `get_chains`, `find_options_by_expiration`, `get_option_market_data`. These return
+     bid/ask, `implied_volatility`, `delta`/`gamma`/`theta`/`vega`, and
+     `chance_of_profit_long`/`short`.
+
+   Tests fail if any `order_*` or transfer function is ever referenced.
+5. **Graceful expiry.** The UI shows "Robinhood session expired, run `app.rh_login`"
+   and falls back to CSV positions and yfinance chains.
+6. **Gentle polling**: cache chains for 1–5 minutes and fetch only symbols you ask
+   for. Hammering an unofficial API is the fastest way to get the account flagged.
+7. **App token required.** Robinhood mode refuses to start unless `STOCKS_APP_TOKEN`
+   is set (step 2).
+
+Fallbacks if Robinhood login breaks or you'd rather not hold a token: yfinance chains
+(free, about 15 minutes delayed, IV but no Greeks; the app calculates Greeks), or
+Tradier's API (official and real-time with Greeks, but needs a Tradier account).
+
+### Also worth doing
+- [ ] Incremental price downloads (only bars newer than the cache)
+- [ ] Fundamentals in the screener: market cap, P/E, dividend yield, next earnings date
+- [ ] Portfolio vs. SPY performance chart and sector weights vs. the index
+- [ ] Saved screens and CSV export
 
 ## Known limitations
 - yfinance is an unofficial Yahoo scraper. Expect an occasional failed batch, and
   the refresh tolerates missing symbols. Prices are split- and dividend-adjusted.
 - The S&P 500 list comes from Wikipedia and can lag index changes by a few days.
 - Robinhood's CSV doesn't contain lots, so cost basis uses the average-cost method
-  and may differ from your tax lots. Options and crypto rows are ignored.
+  and may differ from your tax lots. Options rows are ignored until step 3, and crypto
+  rows are ignored.
+- Options analysis improves the odds of individual decisions. It can't make
+  short-dated options returns reliable. Expiries of 7 days or less carry high
+  variance whatever tools you use.
