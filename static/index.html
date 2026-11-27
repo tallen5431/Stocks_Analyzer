@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stocks Analyzer</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Stocks Analyzer</h1>
+    <nav>
+      <button data-tab="screener" class="active">Screener</button>
+      <button data-tab="sectors">Sectors</button>
+      <button data-tab="portfolio">Portfolio</button>
+    </nav>
+    <div class="status">
+      <span id="updated">—</span>
+      <button id="refresh">Refresh data</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="tab-screener" class="tab active">
+      <div class="filters">
+        <input id="q" placeholder="Search symbol or name">
+        <select id="sector"><option value="">All sectors</option></select>
+        <select id="signal">
+          <option value="">Any signal</option>
+          <option>above 200D</option><option>below 200D</option>
+          <option>golden cross</option><option>death cross</option>
+          <option>oversold</option><option>overbought</option>
+          <option>near 52w high</option>
+        </select>
+        <label><input type="checkbox" id="watchOnly"> Watchlist only</label>
+        <span id="count"></span>
+      </div>
+      <div class="table-wrap"><table id="screener"></table></div>
+    </section>
+
+    <section id="tab-sectors" class="tab">
+      <div class="table-wrap"><table id="sectors"></table></div>
+    </section>
+
+    <section id="tab-portfolio" class="tab">
+      <div class="filters">
+        <label class="file">Import Robinhood CSV <input type="file" id="csv" accept=".csv,text/csv"></label>
+        <button id="clearPf" class="ghost">Clear</button>
+        <span class="hint">Robinhood app → Account → Reports and statements → Reports → generate a CSV. It stays on this machine.</span>
+      </div>
+      <div id="pfSummary" class="cards"></div>
+      <div class="table-wrap"><table id="portfolio"></table></div>
+    </section>
+  </main>
+
+  <dialog id="detail">
+    <div class="detail-head">
+      <div><h2 id="dTitle"></h2><div id="dSub" class="muted"></div></div>
+      <div><button id="dWatch" class="ghost"></button><button id="dClose">✕</button></div>
+    </div>
+    <div id="dStats" class="cards"></div>
+    <div id="chart"></div>
+    <div id="rsiChart"></div>
+  </dialog>
+
+  <footer>For information only, not financial advice. Data may be delayed or inaccurate.</footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>
