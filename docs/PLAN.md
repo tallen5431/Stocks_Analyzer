@@ -159,6 +159,12 @@ Fallbacks if Robinhood login breaks or you'd rather not hold a token: yfinance c
 (free, about 15 minutes delayed, IV but no Greeks; the app calculates Greeks), or
 Tradier's API (official and real-time with Greeks, but needs a Tradier account).
 
+### 0DTE data (built)
+- [x] 1-minute bars saved daily for SPY, QQQ and VIX/VIX9D/VIX1D; 60-day 5-minute backfill
+- [x] 15-minute 0/1/2 DTE option snapshots (straddle, ATM IV, skew, volume, strike grid)
+- [x] 0DTE tab: priced vs typical move to the close, intraday odds, straddle track record, VIX context
+- [x] Event-day tags (FOMC, jobs report, user list)
+
 ### Also worth doing
 - [ ] Incremental price downloads (only bars newer than the cache)
 - [ ] Fundamentals in the screener: market cap, P/E, dividend yield, next earnings date

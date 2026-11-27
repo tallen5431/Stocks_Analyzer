@@ -55,7 +55,13 @@ class DemoProvider:
             rng = np.random.default_rng(zlib.crc32(sym.encode()))
             drift, vol = rng.uniform(-0.0002, 0.0012), rng.uniform(0.010, 0.025)
             n = len(full)
-            close = rng.uniform(40, 400) * np.exp(np.cumsum(rng.normal(drift, vol, n)))
+            if sym.startswith("^"):  # volatility index: mean-reverting around ~18
+                x = np.zeros(n)
+                for i in range(1, n):
+                    x[i] = x[i - 1] * 0.97 + rng.normal(0, 0.06)
+                close = 18 * np.exp(x)
+            else:
+                close = rng.uniform(40, 400) * np.exp(np.cumsum(rng.normal(drift, vol, n)))
             open_ = close * (1 + rng.normal(0, vol / 3, n))
             high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, vol / 2, n)))
             low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, vol / 2, n)))

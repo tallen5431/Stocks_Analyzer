@@ -124,3 +124,21 @@ def test_ivlog_endpoints(client):
     iv_logger.run(force=True)
     h = client.get("/api/iv/SPY").json()
     assert len(h["rows"]) == 1 and h["iv_rank"]["rank"] is None
+
+
+def test_zerodte_and_intraday_endpoints(client):
+    from app import intraday
+    intraday.backfill()
+    intraday.snapshot_all()
+    d = client.get("/api/zerodte/SPY?at=11:30&targets=1").json()
+    assert d["at"] == "11:30" and d["minutes_left"] == 270 and d["history"]["count"] > 30
+    assert d["front"]["straddle"] > 0 and len(d["live"]) == 3 and d["vix"]["^VIX1D"]["value"] > 0
+    assert [o["label"] for o in d["odds"]][:2] == ["straddle low", "straddle high"]
+    assert client.get("/api/zerodte/SPY?at=17:00").status_code == 400
+    assert client.get("/api/zerodte/SPY?days=bogus").status_code == 400
+    assert client.get("/api/zerodte/SPY?days=normal").json()["history"]["count"] <= d["history"]["count"]
+    st = client.get("/api/intraday").json()
+    assert st["config"]["symbols"] == ["SPY", "QQQ"] and st["stats"]["snapshots"]
+    assert client.put("/api/intraday/config", json={"symbols": [], "interval_minutes": 15}).status_code == 400
+    ev = client.put("/api/events", json={"add": {"2026-12-10": "CPI"}, "remove": []}).json()
+    assert ev["events"]["2026-12-10"] == "CPI"

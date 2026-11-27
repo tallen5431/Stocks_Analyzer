@@ -578,6 +578,143 @@ async function loadIvLogStatus() {
   $('#ivLogNow').onclick = async () => { await api('/api/ivlog/run', { method: 'POST' }); setTimeout(loadIvLogStatus, 1500); };
 }
 
+// ---- 0DTE ----
+let zData = null, zTargets = [], zChart = null, zTimer = null, zCfg = null;
+
+async function zInit() {
+  const st = await api('/api/intraday');
+  zCfg = st.config;
+  const cur = $('#zSym').value;
+  $('#zSym').innerHTML = zCfg.symbols.map((s) => `<option>${fmt.esc(s)}</option>`).join('');
+  if (cur && zCfg.symbols.includes(cur)) $('#zSym').value = cur;
+  renderCollector(st);
+  loadEvents();
+  if (!zData) loadZ();
+}
+
+async function loadZ() {
+  const sym = $('#zSym').value; if (!sym) return;
+  const params = new URLSearchParams({ days: $('#zDays').value });
+  if ($('#zAt').value) params.set('at', $('#zAt').value);
+  if (zTargets.length) params.set('targets', zTargets.join(','));
+  $('#zInfo').textContent = 'Loading…';
+  try {
+    zData = await api(`/api/zerodte/${encodeURIComponent(sym)}?${params}`);
+    $('#zInfo').textContent = `${zData.in_session ? 'Market open' : 'Market closed: showing the last quotes'} · data: ${zData.front ? zData.front.source : '—'}`;
+    $('#zBody').hidden = false;
+    renderZ();
+  } catch (err) { $('#zInfo').textContent = err.message; }
+}
+
+function renderZ() {
+  const d = zData, f = d.front, h = d.history, v = d.vix || {};
+  $('#zEvent').innerHTML = d.today_event ? `<div class="event-banner"><b>Event day: ${fmt.esc(d.today_event)}.</b> Moves are usually bigger than on normal days; compare with "Event days only".</div>` : '';
+  const vixCard = (k, label) => v[k] ? card(label, `${v[k].value.toFixed(1)} <span class="muted">(${pct0(v[k].percentile_1y)} of 1y)</span>`) : '';
+  const others = d.live.filter((x) => (!f || x.expiry !== f.expiry) && x.straddle).map((x) =>
+    card(`${x.dte}DTE straddle (${x.expiry.slice(5)})`, `±${fmt.usd(x.straddle)} <span class="muted">(${pct1(x.pct)})</span>`)).join('');
+  $('#zCards').innerHTML = card(`${fmt.esc(d.symbol)} price`, fmt.usd(d.spot)) +
+    card('As of', `${d.at} ET <span class="muted">(${Math.floor(d.minutes_left / 60)}h ${d.minutes_left % 60}m left)</span>`) +
+    (f ? card(`${f.dte}DTE straddle (priced in)`, `±${fmt.usd(f.straddle)} <span class="muted">(${pct1(f.pct)})</span>`) : card('0DTE straddle', '—')) +
+    card('Typical move to close', h.count ? `${pct1(h.median_abs)} <span class="muted">median · 80% of days &lt; ${pct1(h.p80_abs)}</span>` : '<span class="muted">no bars yet</span>') +
+    card('Move beat the straddle', d.straddle_exceeded_hist == null ? '—' : `${pct0(d.straddle_exceeded_hist)} <span class="muted">of ${h.count} days</span>`) +
+    others + vixCard('^VIX1D', 'VIX1D') + vixCard('^VIX9D', 'VIX9D') + vixCard('^VIX', 'VIX') +
+    (v.term ? card('VIX term structure', v.term === 'normal' ? 'normal' : `<span class="down">${fmt.esc(v.term)}</span>`) : '');
+  const filt = { all: 'all days', normal: 'normal days', events: 'event days' }[d.days_filter];
+  $('#zBasis').textContent = h.count ? `history: ${h.count} ${filt}, ${h.first} to ${h.last}, from ${d.at} to the close` : 'history: none yet';
+  const hp = (x, k) => x && x[k] != null ? pct0(x[k]) : '—';
+  $('#zOdds').innerHTML = `<thead><tr><th class="l">Level</th><th>Price</th><th>Move</th>
+      <th>Close above<br><span class="muted">market · history</span></th><th>Close below<br><span class="muted">market · history</span></th>
+      <th>Touch before close<br><span class="muted">market · history</span></th></tr></thead><tbody>` +
+    d.odds.map((x) => `<tr><td class="l">${fmt.esc(x.label)}</td><td>${fmt.num(x.target)}</td><td>${fmt.pct(x.distance)}</td>
+      <td>${hp(x.implied, 'above')} · ${hp(x.historical, 'above')}</td><td>${hp(x.implied, 'below')} · ${hp(x.historical, 'below')}</td>
+      <td>${hp(x.implied, 'touch')} · ${hp(x.historical, 'touch')}</td></tr>`).join('') + '</tbody>';
+  if (d.record.length) {
+    $('#zRecord').innerHTML = `<thead><tr><th class="l">Time (ET)</th><th>Days</th><th>Avg priced move</th><th>Avg actual move</th>
+        <th>Actual ÷ priced</th><th>Move beat straddle</th><th>…normal days</th></tr></thead><tbody>` +
+      d.record.map((r) => `<tr><td class="l">${r.slot}</td><td>${r.days}${r.event_days ? ` <span class="muted">(${r.event_days} event)</span>` : ''}</td>
+        <td>${pct1(r.avg_priced)}</td><td>${pct1(r.avg_actual)}</td>
+        <td class="${r.ratio < 1 ? 'up' : 'down'}">${r.ratio == null ? '—' : r.ratio.toFixed(2)}</td>
+        <td>${pct0(r.exceeded)}</td><td>${pct0(r.exceeded_normal_days)}</td></tr>`).join('') + '</tbody>';
+    $('#zRecordNote').textContent = 'Actual ÷ priced below 1 means the straddle overpriced the move (sellers did well); above 1 means it underpriced it (buyers did well). A straddle is beaten about 42% of the time if it is priced fairly. Needs a few weeks of snapshots to mean much.';
+  } else {
+    $('#zRecord').innerHTML = '<tbody><tr><td class="muted l">No completed days of snapshots yet. They are taken every 15 minutes during market hours; the first results appear after the next close.</td></tr></tbody>';
+    $('#zRecordNote').textContent = '';
+  }
+  drawZChart();
+}
+
+function drawZChart() {
+  if (zChart) { zChart.remove(); zChart = null; }
+  const el = $('#zChart');
+  if (!zData.chart.length || !window.LightweightCharts) { el.style.height = '0'; return; }
+  el.style.height = '300px';
+  zChart = LightweightCharts.createChart(el, { ...chartOpts(), timeScale: { timeVisible: true, secondsVisible: false } });
+  const line = zChart.addLineSeries({ color: '#2f6fed', lineWidth: 2, title: zData.symbol });
+  line.setData(zData.chart);
+  const f = zData.front;
+  if (f && f.straddle) {
+    [[zData.spot + f.straddle, 'straddle high'], [zData.spot - f.straddle, 'straddle low']].forEach(([p, t]) =>
+      line.createPriceLine({ price: p, color: '#e0a800', lineStyle: 2, lineWidth: 1, title: t }));
+  }
+  zChart.timeScale().fitContent();
+}
+
+function renderCollector(st) {
+  const bars = st.stats.bars.filter((b) => zCfg.symbols.includes(b.symbol));
+  const days = (sym, iv) => (bars.find((b) => b.symbol === sym && b.interval === iv) || {}).days || 0;
+  const snaps = st.stats.snapshots;
+  $('#zCollector').innerHTML = `<b>Intraday collector</b> ${st.enabled ? '' : '<span class="down">(off: STOCKS_INTRADAY=0)</span>'}<br>
+    Option snapshots every ${zCfg.interval_minutes} min, 9:45am–3:55pm ET (0, 1 and 2 DTE), using ${fmt.esc(st.source)}. Next: ${fmt.esc(st.next_slot)}.
+    1-minute bars saved after each close (4:10pm ET) for the symbols and VIX/VIX9D/VIX1D.<br>
+    ${zCfg.symbols.map((s) => `${fmt.esc(s)}: ${days(s, '1m')} days of 1-min bars, ${days(s, '5m')} days of 5-min bars, ${(snaps.find((x) => x.symbol === s) || {}).count || 0} snapshots`).join('<br>')}
+    ${st.last_snapshot ? `<br>Last snapshot: ${fmt.esc(st.last_snapshot)}` : ''}${st.last_bars ? ` · last bar save: ${fmt.esc(st.last_bars)}` : ''}
+    ${st.errors.length ? `<br><span class="down">${st.errors.slice(-3).map(fmt.esc).join('<br>')}</span>` : ''}
+    <div class="filters" style="margin-top:8px">
+      <label>Symbols <input id="zCfgSyms" type="text" value="${fmt.esc(zCfg.symbols.join(', '))}"></label>
+      <label>Every <select id="zCfgInt">${[5, 10, 15, 30].map((m) => `<option ${m === zCfg.interval_minutes ? 'selected' : ''}>${m}</option>`).join('')}</select> min</label>
+      <button id="zCfgSave" class="ghost">Save</button>
+      <button id="zSnapNow" class="ghost">Snapshot now</button>
+      <button id="zBackfill" class="ghost">Reload bars</button>
+    </div>`;
+  $('#zCfgSave').onclick = async () => {
+    try {
+      zCfg = await api('/api/intraday/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbols: $('#zCfgSyms').value.split(/[\s,]+/).filter(Boolean), interval_minutes: +$('#zCfgInt').value }) });
+      zInit();
+    } catch (err) { alert(err.message); }
+  };
+  $('#zSnapNow').onclick = async () => { await api('/api/intraday/snapshot', { method: 'POST' }); setTimeout(zInit, 3000); };
+  $('#zBackfill').onclick = async () => { await api('/api/intraday/backfill', { method: 'POST' }); setTimeout(zInit, 8000); };
+}
+
+async function loadEvents() {
+  const d = await api('/api/events');
+  const today = new Date().toISOString().slice(0, 10);
+  const soon = Object.entries(d.events).filter(([k]) => k >= today).sort().slice(0, 8);
+  $('#zEvents').innerHTML = `<b>Event days</b> <span class="hint">(FOMC and jobs-report days built in; add CPI and others yourself)</span><br>
+    Upcoming: ${soon.map(([k, v]) => `${k} ${fmt.esc(v)}`).join(' · ') || 'none listed'}
+    <div class="filters" style="margin-top:8px">
+      <input id="evDate" type="date"> <input id="evLabel" type="text" placeholder="Label, e.g. CPI" style="min-width:120px">
+      <button id="evAdd" class="ghost">Add</button> <button id="evRemove" class="ghost">Remove date</button>
+    </div>`;
+  const save = async (fn) => {
+    const u = d.user; fn(u);
+    await api('/api/events', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(u) });
+    loadEvents();
+  };
+  $('#evAdd').onclick = () => { const k = $('#evDate').value; if (k) save((u) => { u.add[k] = $('#evLabel').value || 'event'; u.remove = u.remove.filter((x) => x !== k); }); };
+  $('#evRemove').onclick = () => { const k = $('#evDate').value; if (k) save((u) => { delete u.add[k]; if (!u.remove.includes(k)) u.remove.push(k); }); };
+}
+
+$('#zLoad').onclick = loadZ;
+$('#zSym').onchange = () => { zTargets = []; loadZ(); };
+$('#zDays').onchange = loadZ;
+$('#zAddTarget').onclick = () => { const v = parseFloat($('#zTarget').value); if (v > 0) { zTargets = [...zTargets, v].slice(-5); $('#zTarget').value = ''; loadZ(); } };
+$('#zAuto').onchange = () => {
+  clearInterval(zTimer); zTimer = null;
+  if ($('#zAuto').checked) zTimer = setInterval(() => { if (!document.hidden && $('#tab-zerodte').classList.contains('active')) loadZ(); }, 60000);
+};
+
 // ---- Tabs & boot ----
 function switchTab(name) {
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
@@ -585,6 +722,7 @@ function switchTab(name) {
   if (name === 'sectors') loadSectors();
   if (name === 'portfolio') loadPortfolio();
   if (name === 'options') loadOptions();
+  if (name === 'zerodte') zInit();
   if (name === 'odds') { loadIvLogStatus(); if (!odds) oddsExpirations(); }
   if (name === 'robinhood') loadRobinhood();
 }

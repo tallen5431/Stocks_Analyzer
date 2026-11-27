@@ -14,6 +14,7 @@
       <button data-tab="screener" class="active">Screener</button>
       <button data-tab="sectors">Sectors</button>
       <button data-tab="portfolio">Portfolio</button>
+      <button data-tab="zerodte">0DTE</button>
       <button data-tab="odds">Odds</button>
       <button data-tab="options">Options</button>
       <button data-tab="robinhood">Robinhood</button>
@@ -55,6 +56,39 @@
       <div id="pfSummary" class="cards"></div>
       <div class="table-wrap"><table id="portfolio"></table></div>
     </section>
+    <section id="tab-zerodte" class="tab">
+      <div class="filters">
+        <select id="zSym"></select>
+        <label>As of <input id="zAt" type="time" min="09:30" max="15:59" step="300"></label>
+        <select id="zDays">
+          <option value="all">All days</option>
+          <option value="normal">Normal days only (no events)</option>
+          <option value="events">Event days only</option>
+        </select>
+        <button id="zLoad">Load</button>
+        <label><input type="checkbox" id="zAuto"> Auto-refresh (1 min)</label>
+        <span id="zInfo" class="hint"></span>
+      </div>
+      <div id="zBody" hidden>
+        <div id="zEvent"></div>
+        <div id="zCards" class="cards"></div>
+        <div id="zChart"></div>
+        <p class="hint">Today's price. Lines: price ± the 0DTE straddle (the move priced in for the rest of today).</p>
+        <h3>Odds by the close <span class="hint" id="zBasis"></span></h3>
+        <div class="filters">
+          <input id="zTarget" type="number" step="any" placeholder="Add a strike / price" size="14">
+          <button id="zAddTarget" class="ghost">Add</button>
+        </div>
+        <div class="table-wrap"><table id="zOdds"></table></div>
+        <p class="hint">"Option market" uses the live 0DTE implied volatility and the time actually left. "History" = from this time of day to the close on every stored day.</p>
+        <h3>Straddle track record <span class="hint">0DTE straddle at each time vs the actual move to the close</span></h3>
+        <div class="table-wrap"><table id="zRecord"></table></div>
+        <p class="hint" id="zRecordNote"></p>
+      </div>
+      <div class="notice" id="zCollector"></div>
+      <div class="notice" id="zEvents"></div>
+    </section>
+
     <section id="tab-odds" class="tab">
       <div class="filters">
         <input id="oddsSym" placeholder="Symbol, e.g. SPY" size="10" value="SPY">

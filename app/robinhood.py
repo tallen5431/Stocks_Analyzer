@@ -27,7 +27,7 @@ from . import auth
 API = "https://api.robinhood.com"
 CLIENT_ID = "c82SH0WZOsabOXGP2sxqcj34FxkvfnWRZBKlBjFS"  # Robinhood web client id (as used by robin_stocks)
 SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
-QUOTE_TTL, CHAIN_TTL, POSITIONS_TTL = 30, 60, 60
+QUOTE_TTL, CHAIN_TTL, POSITIONS_TTL, INSTRUMENTS_TTL = 30, 60, 60, 6 * 3600
 
 
 class NotConnected(Exception):
@@ -152,6 +152,10 @@ class Client:
         return self._instruments[url]
 
     # ---- read-only data ----------------------------------------------------------
+    def spot(self, symbol: str) -> float | None:
+        q = self.quotes([symbol]).get(symbol, {})
+        return _f(q.get("last_extended_hours_trade_price")) or _f(q.get("last_trade_price"))
+
     def quotes(self, symbols: list[str]) -> dict[str, dict]:
         symbols = sorted({s for s in symbols if SYMBOL_RE.match(s)})
         if not symbols:
@@ -250,9 +254,11 @@ class Client:
         def fetch():
             quote = self.quotes([symbol]).get(symbol, {})
             spot = _f(quote.get("last_extended_hours_trade_price")) or _f(quote.get("last_trade_price"))
-            insts = self._get_all(f"{API}/options/instruments/",
-                                  {"chain_id": meta["chain_id"], "expiration_dates": expiration,
-                                   "state": "active"})
+            # The contract list for an expiry barely changes intraday: cache it for
+            # hours so repeated snapshots only fetch quotes (one request per ~25 strikes).
+            insts = self._cached(f"insts:{symbol}:{expiration}", INSTRUMENTS_TTL, lambda: self._get_all(
+                f"{API}/options/instruments/",
+                {"chain_id": meta["chain_id"], "expiration_dates": expiration, "state": "active"}))
             strikes = sorted({_f(i["strike_price"]) for i in insts})
             if pick and strikes:
                 keep = {min(strikes, key=lambda k: abs(k - p)) for p in pick}

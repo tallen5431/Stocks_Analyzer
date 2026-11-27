@@ -52,6 +52,18 @@ def expirations(symbol: str) -> list[str]:
     return exps
 
 
+def spot(symbol: str) -> float | None:
+    """Latest price: Robinhood quote when connected, else Yahoo/demo last close."""
+    src = source()
+    if src == "robinhood":
+        return robinhood.client.spot(symbol)
+    if src == "demo":
+        return float(prices.get_history(symbol, prices.PriceCache())["Close"].iloc[-1])
+    import yfinance as yf
+    hist = yf.Ticker(symbol).history(period="1d", interval="1m")
+    return float(hist["Close"].iloc[-1]) if not hist.empty else None
+
+
 def chain(symbol: str, expiration: str, strikes_each_side: int = 10,
           pick: list[float] | None = None) -> dict:
     symbol = symbol.strip().upper()

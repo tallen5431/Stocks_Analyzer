@@ -14,9 +14,12 @@ from fastapi.staticfiles import StaticFiles
 
 import math
 import threading
+from datetime import timezone
 
-from . import (auth, config, indicators, iv_logger, options_data, options_history, portfolio, prices,
-               probability as pr, robinhood, screener, strategy, universe)
+import numpy as np
+
+from . import (auth, config, events, indicators, intraday, iv_logger, options_data, options_history,
+               portfolio, prices, probability as pr, robinhood, screener, strategy, universe, zerodte)
 
 STATIC_DIR = config.BASE_DIR / "static"
 cache: prices.PriceCache | None = None
@@ -31,6 +34,7 @@ async def lifespan(_app: FastAPI):
     if not screener.load_snapshot()["rows"]:
         screener.start_refresh()  # first run: build the snapshot in the background
     iv_logger.start_scheduler()   # daily IV log at 3:45pm ET
+    intraday.start_scheduler()    # 15-minute option snapshots + daily 1-minute bars
     yield
 
 
@@ -383,6 +387,135 @@ def post_ivlog_run():
         return {"started": False, "reason": "already running"}
     threading.Thread(target=iv_logger.run, kwargs={"force": True}, daemon=True).start()
     return {"started": True}
+
+
+# --- 0DTE / intraday ----------------------------------------------------------------
+
+def _hhmm(at: str | None) -> str | None:
+    if not at:
+        return None
+    import re
+    if not re.match(r"^\d{2}:\d{2}$", at) or not "09:30" <= at <= "15:59":
+        raise HTTPException(400, "Time must be HH:MM between 09:30 and 15:59 ET")
+    return at
+
+
+@app.get("/api/zerodte/{symbol}")
+def get_zerodte(symbol: str, at: str | None = None, targets: str | None = None, days: str = "all"):
+    from datetime import date, datetime
+    symbol = _sym(symbol)
+    if days not in ("all", "normal", "events"):
+        raise HTTPException(400, "days must be all, normal or events")
+    now = datetime.now(pr.ET)
+    in_session = now.weekday() < 5 and "09:30" <= now.strftime("%H:%M") < "16:00"
+    at = _hhmm(at) or (zerodte.slot_for(now) if in_session else "10:00")
+    today = now.date().isoformat()
+
+    spot = _rh(lambda: options_data.spot(symbol))
+    if not spot:
+        raise HTTPException(404, "No price for that symbol")
+    exps = [e for e in _rh(lambda: options_data.expirations(symbol)) if e >= today][:3]
+    live = []
+    for e in exps:
+        try:
+            c = options_data.chain(symbol, e, pick=[spot * (1 + p) for p in intraday.PICK_PCTS])
+        except Exception as exc:
+            live.append({"expiry": e, "error": str(exc)})
+            continue
+        em = c.get("expected_move") or robinhood.expected_move(c["rows"], c.get("spot") or spot)
+        live.append({"expiry": e, "dte": (date.fromisoformat(e) - now.date()).days,
+                     "straddle": em["dollars"] if em else None, "pct": em["pct"] if em else None,
+                     "atm_iv": options_data.atm_iv(c), "source": c.get("source")})
+    front = next((x for x in live if x.get("straddle")), None)
+
+    bars = intraday.load_bars(symbol)
+    win = zerodte.remaining_moves(bars, at, exclude_events=days == "normal", only_events=days == "events")
+    straddle = front["straddle"] if front else None
+    labels = []
+    if straddle:
+        labels += [("straddle low", spot - straddle), ("straddle high", spot + straddle)]
+    labels += [("-1%", spot * 0.99), ("-0.5%", spot * 0.995), ("+0.5%", spot * 1.005), ("+1%", spot * 1.01)]
+    labels += [("your target", t) for t in _parse_targets(targets)]
+    tgt = [t for _, t in labels]
+    years = pr.years_to_expiry(front["expiry"]) if front else None
+    sigma = front.get("atm_iv") if front else None
+    if not sigma and straddle and years:
+        sigma = zerodte.implied_sigma_from_straddle(straddle, spot, years)
+    imp = pr.implied_odds(spot, tgt, sigma, years) if sigma and years else [None] * len(tgt)
+    hist = zerodte.odds_from_moves(spot, tgt, win)
+    odds = [{"label": l, "target": t, "distance": t / spot - 1, "implied": i, "historical": h}
+            for (l, t), i, h in zip(labels, imp, hist)]
+
+    exceed = None
+    if straddle and win.get("count"):
+        exceed = float(np.mean(np.abs(win["end"] - 1) > straddle / spot))
+
+    chart = []
+    try:
+        tb = intraday.today_bars(symbol) if in_session or config.DATA_PROVIDER == "demo" else None
+        if tb is not None and not tb.empty:
+            chart = [{"time": int(ts.replace(tzinfo=timezone.utc).timestamp()), "value": round(float(v), 4)}
+                     for ts, v in tb["Close"].items()]
+    except Exception:
+        pass
+
+    ev = events.all_events()
+    return {
+        "symbol": symbol, "spot": spot, "at": at, "in_session": in_session,
+        "minutes_left": zerodte.minutes_left(at), "today_event": ev.get(today),
+        "live": live, "front": front,
+        "history": {k: win.get(k) for k in ("count", "first", "last", "median_abs", "mean_abs", "p80_abs", "p95_abs")},
+        "straddle_exceeded_hist": exceed, "days_filter": days,
+        "odds": odds, "record": zerodte.straddle_record(symbol), "vix": zerodte.vix_context(),
+        "chart": chart,
+    }
+
+
+@app.get("/api/intraday")
+def get_intraday_status():
+    from datetime import datetime
+    st = {k: v for k, v in intraday.state.items() if k not in ("done_slots", "open_cache")}
+    return {**st, "enabled": intraday.ENABLED, "config": intraday.load_config(),
+            "source": options_data.source(), "next_slot": intraday.next_slot_label(datetime.now(pr.ET)),
+            "stats": intraday.stats()}
+
+
+@app.put("/api/intraday/config")
+def put_intraday_config(body: dict = Body(...)):
+    try:
+        return intraday.save_config(body)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/intraday/snapshot")
+def post_intraday_snapshot():
+    if intraday.state["running"]:
+        return {"started": False, "reason": "already running"}
+    threading.Thread(target=intraday.snapshot_all, daemon=True).start()
+    return {"started": True}
+
+
+@app.post("/api/intraday/backfill")
+def post_intraday_backfill():
+    def job():
+        try:
+            intraday.backfill()
+            intraday.save_daily_bars()
+        except Exception as exc:
+            intraday.state["errors"] = (intraday.state["errors"] + [f"backfill: {exc}"])[-20:]
+    threading.Thread(target=job, daemon=True).start()
+    return {"started": True}
+
+
+@app.get("/api/events")
+def get_events():
+    return {"events": events.all_events(), "user": events.load_user()}
+
+
+@app.put("/api/events")
+def put_events(body: dict = Body(...)):
+    return {"user": events.save_user(body), "events": events.all_events()}
 
 
 # --- UI -------------------------------------------------------------------------

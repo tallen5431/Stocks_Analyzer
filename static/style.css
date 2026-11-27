@@ -56,3 +56,6 @@ td.itm { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 #plChart .axis { stroke: var(--border); } #plChart text { fill: var(--muted); font-size: 11px; }
 #stLegs select, #stLegs input { padding: 3px 6px; }
 .legend-dot { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin: 0 4px 0 10px; }
+#zChart { height: 300px; }
+.event-banner { background: color-mix(in srgb, #e0a800 18%, var(--panel)); border: 1px solid #e0a800; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
+.notice input[type=text] { min-width: 200px; }

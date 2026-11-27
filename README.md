@@ -51,6 +51,7 @@ STOCKS_DATA_PROVIDER=demo ./Start.sh         # synthetic offline data (no intern
 | **Screener** | Every S&P 500 member: price, 1D/1M/3M/YTD/1Y returns, 3-month return vs SPY, RSI(14), distance from 52-week high, 60-day volatility, and signal chips (above/below 200-day, golden/death cross, oversold/overbought, near 52w high). Sort on any column; filter by text, sector, signal or watchlist. |
 | **Sectors** | Median returns per GICS sector and the share of each sector's stocks trading above their 200-day average (a quick breadth gauge). Click a sector to filter the screener. |
 | **Portfolio** | Import a Robinhood CSV: holdings, cost basis, unrealized and realized P/L, dividends, position weights and sector concentration. ETFs and non-S&P names are priced too. |
+| **0DTE** | For short-dated trading in SPY/QQQ (editable list): the live 0DTE, 1DTE and 2DTE straddles (move priced in), the typical move from this time of day to the close, how often that move beat the straddle, odds by the close for any strike (option market vs. history from this time of day), VIX/VIX9D/VIX1D with their 1-year percentiles, today's chart with the straddle range, and the straddle's track record by time slot. Filter to normal or event days. |
 | **Odds** | For any symbol and expiry: the expected move, a probability cone on the chart, and the odds of finishing above/below or touching any price, shown two ways: what option prices imply, and what the stock actually did over every past window of the same length (10 years of history). Includes a **strategy builder** (templates or your own 1–4 legs) with a P/L chart, max profit/loss, breakevens, Greeks, chance of profit and average P/L under both kinds of odds, and a simulation of take-profit / stop-loss exits. Also shows IV history and IV rank from the automatic log. |
 | **Options** | Grades your options trades from the Robinhood activity CSV: win rate, P/L, average win vs. loss, profit factor and largest loss, grouped by strategy, days to expiry, bought vs. sold, call vs. put, underlying, weekday or outcome. Lists every round trip and contracts still open. |
 | **Robinhood** | Optional live, read-only connection: stock and option positions with live P/L, IV and Greeks, plus an option chain viewer (bid/ask, spread %, IV, delta, theta, open interest, chance of profit, and the expected move). |
@@ -85,6 +86,22 @@ and 20-day realized volatility, into `data/history.sqlite`.
 - IV rank appears after 20 logged days; the expected-move track record fills in as
   logged expiries pass.
 - `STOCKS_IV_LOGGER=0` turns it off; `STOCKS_IV_LOG_MAX` changes the symbol cap.
+
+## Intraday collector (for 0DTE)
+
+Also inside the app, on its own schedule (data in `data/intraday.sqlite`):
+
+- **Option snapshots** every 15 minutes, 9:45am–3:55pm ET, for SPY and QQQ
+  (change the symbols and interval on the 0DTE tab): the 0, 1 and 2 DTE expiries'
+  straddle, ATM IV, skew, volume and a grid of strikes within about ±2%. With
+  Robinhood connected that's roughly 200 requests a day.
+- **Price bars:** after each close (4:10pm ET) it saves the last 5 days of 1-minute
+  bars for the symbols and ^VIX, ^VIX9D, ^VIX1D. Yahoo only keeps 1-minute bars for
+  about 7 days, so this builds history Yahoo throws away. On first start it loads
+  ~60 days of 5-minute bars so the 0DTE stats work immediately.
+- **Event days:** FOMC decision days (2025–2026) and estimated jobs-report days are
+  built in; add CPI and other dates (and fix any jobs dates) on the 0DTE tab.
+- `STOCKS_INTRADAY=0` turns the collector off.
 
 ## Connecting Robinhood (optional, read-only)
 
@@ -160,6 +177,9 @@ app/probability.py  Black-Scholes, implied vs historical odds, probability cone
 app/options_data.py option chains from Robinhood / Yahoo / demo in one shape
 app/strategy.py     strategy P/L, breakevens, expected value, exit-rule simulation
 app/iv_logger.py    daily IV snapshot scheduler + IV rank / expected-move record
+app/intraday.py     15-minute option snapshots, 1-minute bar saving, backfill
+app/zerodte.py      move-to-close stats, straddle track record, VIX context
+app/events.py       FOMC / jobs-report / your event days
 static/             single-page UI (plain JS, vendored Lightweight Charts)
 tests/              pytest suite
 ```
