@@ -147,11 +147,14 @@ def test_client_only_gets_except_token_refresh(tmp_path):
 
 def test_no_trading_or_transfer_code_anywhere():
     """Guard rail: the app must never contain order placement or money movement."""
-    banned = re.compile(r"order_|/orders/|cancel_|withdraw|deposit|ach_relationships|banktransfers"
+    banned = re.compile(r"order_(?:buy|sell|option|crypto|stock|trailing|stop|limit|market)|\.order\(|"
+                        r"/orders/|cancel_|withdraw|deposit|ach_relationships|banktransfers"
                         r"|(?:http|session|requests|rh)\.(?:post|put|patch|delete)\(|request_post|request_delete", re.I)
     app_dir = Path(__file__).resolve().parent.parent / "app"
     allowed = {("robinhood.py", 'r = self.http.post(f"{API}/oauth2/token/", data=payload, timeout=15)'),
-               ("rh_login.py", "res = SESSION.post(url, data=payload, headers=headers or None, timeout=20)")}
+               ("rh_login.py", "res = SESSION.post(url, data=payload, headers=headers or None, timeout=20)"),
+               # Reading order HISTORY with GET (the client has no way to send anything else here)
+               ("robinhood.py", 'raw = self._get_all(f"{API}/options/orders/", params)')}
     hits = []
     for f in app_dir.glob("*.py"):
         if f.name == "main.py":  # FastAPI route decorators (@app.post/put/delete) are our own API

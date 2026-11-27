@@ -11,18 +11,14 @@
   <header>
     <h1>Stocks Analyzer</h1>
     <nav>
+      <button data-tab="zerodte">0DTE</button>
+      <button data-tab="robinhood">Positions</button>
+      <button data-tab="journal">Journal</button>
+      <button data-tab="odds">Odds</button>
+      <button data-tab="portfolio">Portfolio</button>
       <button data-tab="screener" class="active">Screener</button>
       <button data-tab="sectors">Sectors</button>
-      <button data-tab="portfolio">Portfolio</button>
-      <button data-tab="zerodte">0DTE</button>
-      <button data-tab="odds">Odds</button>
-      <button data-tab="options">Options</button>
-      <button data-tab="robinhood">Robinhood</button>
     </nav>
-    <div class="status">
-      <span id="updated">—</span>
-      <button id="refresh">Refresh data</button>
-    </div>
   </header>
 
   <main>
@@ -39,6 +35,7 @@
         </select>
         <label><input type="checkbox" id="watchOnly"> Watchlist only</label>
         <span id="count"></span>
+        <span class="status"><span id="updated">—</span> <button id="refresh">Refresh data</button></span>
       </div>
       <div class="table-wrap"><table id="screener"></table></div>
     </section>
@@ -80,7 +77,7 @@
           <button id="zAddTarget" class="ghost">Add</button>
         </div>
         <div class="table-wrap"><table id="zOdds"></table></div>
-        <p class="hint">"Option market" uses the live 0DTE implied volatility and the time actually left. "History" = from this time of day to the close on every stored day.</p>
+        <p class="hint">"Option market" uses the live 0DTE implied volatility and the time actually left. "History" = from this time of day to the close on every stored day. Outlined cells: the two disagree by 10+ points.</p>
         <h3>Straddle track record <span class="hint">0DTE straddle at each time vs the actual move to the close</span></h3>
         <div class="table-wrap"><table id="zRecord"></table></div>
         <p class="hint" id="zRecordNote"></p>
@@ -108,7 +105,7 @@
         </div>
         <div class="table-wrap"><table id="oddsTable"></table></div>
         <p class="hint">"Option market" = odds implied by option prices (no drift). "History" = how often the stock actually did this over every past window of the same length.
-          They disagreeing is the interesting part: when the market's odds of a move are well above history's, options are pricing more risk than usual.</p>
+          Outlined cells: the two disagree by 10+ points. That gap is the interesting part: when the market's odds of a move are well above history's, options are pricing more risk than usual.</p>
 
         <h3>Strategy builder</h3>
         <div class="filters">
@@ -144,7 +141,35 @@
       <div class="notice" id="ivLogStatus"></div>
     </section>
 
-    <section id="tab-options" class="tab">
+
+
+    <section id="tab-journal" class="tab">
+      <div class="filters">
+        <button id="jSync">Sync from Robinhood</button>
+        <span id="jInfo" class="hint"></span>
+      </div>
+      <div id="jSummary" class="cards"></div>
+      <div class="insights">
+        <div><h3 class="up">Working for you</h3><div id="jGood"></div></div>
+        <div><h3 class="down">Not working</h3><div id="jBad"></div></div>
+      </div>
+      <p class="hint" id="jInsightNote"></p>
+      <h3>Results by condition at entry</h3>
+      <div class="filters">
+        <select id="jDim"></select>
+      </div>
+      <div class="table-wrap"><table id="jBy"></table></div>
+      <h3>Trades</h3>
+      <div class="filters">
+        <select id="jFilter">
+          <option value="all">All trades</option><option value="open">Open</option>
+          <option value="win">Winners</option><option value="loss">Losers</option>
+        </select>
+      </div>
+      <div class="table-wrap"><table id="jTrades"></table></div>
+      <details class="csv-grading">
+        <summary>Graded from your Robinhood CSV (no times; covers trades from before the connection)</summary>
+        <div id="tab-options">
       <p class="hint">Graded from the options rows of your imported Robinhood activity CSV (Portfolio tab). P/L is net of fees.</p>
       <div id="optSummary" class="cards"></div>
       <div class="filters">
@@ -162,6 +187,8 @@
       <div class="table-wrap"><table id="optOpen"></table></div>
       <h3>Round trips</h3>
       <div class="table-wrap"><table id="optTrips"></table></div>
+    </div>
+      </details>
     </section>
 
     <section id="tab-robinhood" class="tab">

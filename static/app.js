@@ -265,8 +265,15 @@ $('#optGroup').onchange = renderOptions;
 
 // ---- Robinhood (read-only) ----
 const greek = (v, d = 2) => v == null ? '—' : v.toFixed(d);
+const flagHtml = (f) => {
+  const cls = /breached|within|down/.test(f) ? 'warn' : /profit|up /.test(f) ? 'good' : '';
+  return `<span class="flag ${cls}">${fmt.esc(f)}</span>`;
+};
 const rhOptCols = [
+  { key: 'flags', label: 'Watch', l: true, f: (r) => (r.flags || []).map(flagHtml).join('') || '<span class="muted">—</span>' },
   { key: 'expiry', label: 'Contract', f: contract },
+  { key: 'distance_pct', label: 'Price vs strike', f: (r) => r.distance_pct == null ? '—' :
+    `${fmt.num(r.underlying_price)} <span class="muted">(${r.distance_pct > 0 ? 'strike ' + pct1(r.distance_pct) + ' above' : 'strike ' + pct1(-r.distance_pct) + ' below'})</span>` },
   { key: 'dte', label: 'DTE' },
   { key: 'side', label: 'Side', l: true },
   { key: 'qty', label: 'Qty', f: (r) => fmt.num(r.qty, 0) },
@@ -313,6 +320,7 @@ async function loadRobinhood() {
   body.hidden = false;
   try {
     const pos = await api('/api/robinhood/positions');
+    $('#rhStatus').innerHTML += ` <span class="hint">· positions updated ${new Date().toLocaleTimeString()} (auto every minute)</span>`;
     renderTable($('#rhOptions'), rhOptCols, pos.options, { key: 'dte', desc: false }, () => {});
     renderTable($('#rhStocks'), rhStockCols, pos.stocks, { key: 'value', desc: true }, () => {}, (r) => openDetail(r.symbol));
     if (!pos.options.length) $('#rhOptions').innerHTML = '<tbody><tr><td class="muted">No open option positions.</td></tr></tbody>';
@@ -364,6 +372,8 @@ function renderChain(c) {
 let odds = null, oddsTargets = [], oddsChain = null, legs = [], oddsCharts = [];
 const pct0 = (v) => v == null ? '—' : (v * 100).toFixed(0) + '%';
 const pct1 = (v) => v == null ? '—' : (v * 100).toFixed(1) + '%';
+// Small moves (0DTE) need two decimals or different numbers read the same.
+const pctA = (v) => v == null ? '—' : (v * 100).toFixed(Math.abs(v) < 0.01 ? 2 : 1) + '%';
 const chartOpts = () => {
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
   return { layout: { background: { color: 'transparent' }, textColor: dark ? '#9399a6' : '#6b6f7a' },
@@ -415,14 +425,15 @@ function renderOdds() {
     card('Expected move held', rec.samples ? `${pct0(rec.inside_rate)} <span class="muted">of ${rec.samples}</span>` : '<span class="muted">needs logged history</span>');
   $('#oddsBasis').textContent = `history: ${o.history_windows} windows of ${o.trading_days} sessions over ${o.history_years ?? 0} years · IV from ${o.iv_source}`;
   const hp = (h, k) => h && h[k] != null ? pct0(h[k]) : '—';
+  const dc = (x, k) => x.historical && x.historical[k] != null && Math.abs(x.implied[k] - x.historical[k]) >= 0.10 ? 'diff' : '';
   $('#oddsTable').innerHTML = `<thead><tr><th class="l">Level</th><th>Price</th><th>Move</th>
       <th>Finish above<br><span class="muted">market · history</span></th>
       <th>Finish below<br><span class="muted">market · history</span></th>
       <th>Touch before expiry<br><span class="muted">market · history</span></th></tr></thead><tbody>` +
     o.odds.map((x) => `<tr><td class="l">${fmt.esc(x.label)}</td><td>${fmt.num(x.target)}</td><td>${fmt.pct(x.distance)}</td>
-      <td>${pct0(x.implied.above)} · ${hp(x.historical, 'above')}</td>
-      <td>${pct0(x.implied.below)} · ${hp(x.historical, 'below')}</td>
-      <td>${pct0(x.implied.touch)} · ${hp(x.historical, 'touch')}</td></tr>`).join('') + '</tbody>';
+      <td class="${dc(x, 'above')}">${pct0(x.implied.above)} · ${hp(x.historical, 'above')}</td>
+      <td class="${dc(x, 'below')}">${pct0(x.implied.below)} · ${hp(x.historical, 'below')}</td>
+      <td class="${dc(x, 'touch')}">${pct0(x.implied.touch)} · ${hp(x.historical, 'touch')}</td></tr>`).join('') + '</tbody>';
   drawCone();
 }
 
@@ -600,39 +611,64 @@ async function loadZ() {
   $('#zInfo').textContent = 'Loading…';
   try {
     zData = await api(`/api/zerodte/${encodeURIComponent(sym)}?${params}`);
-    $('#zInfo').textContent = `${zData.in_session ? 'Market open' : 'Market closed: showing the last quotes'} · data: ${zData.front ? zData.front.source : '—'}`;
+    zData.loadedAt = Date.now();
+    $('#zInfo').innerHTML = `${zData.in_session ? 'Market open' : 'Market closed: last quotes'} · data: ${zData.front ? fmt.esc(zData.front.source) : '—'} · updated <span id="zAge">${new Date().toLocaleTimeString()}</span>`;
     $('#zBody').hidden = false;
     renderZ();
   } catch (err) { $('#zInfo').textContent = err.message; }
 }
 
+function zVerdict(d) {
+  const f = d.front, h = d.history;
+  if (!f || !f.straddle || !h.count) return { cls: '', text: 'Not enough data for a verdict yet.', sub: '' };
+  const ratio = f.pct / h.median_abs;
+  const typ$ = h.median_abs * d.spot;
+  const beat = d.straddle_exceeded_hist;
+  const priced = `±${fmt.usd(f.straddle)} (${pctA(f.pct)})`, typical = `±${fmt.usd(typ$)} (${pctA(h.median_abs)})`;
+  let cls = '', text;
+  if (ratio > 1.15) { cls = 'rich'; text = `Straddle RICH ${ratio.toFixed(2)}×: priced ${priced} vs typical ${typical}. Favors sellers.`; }
+  else if (ratio < 0.85) { cls = 'cheap'; text = `Straddle CHEAP ${ratio.toFixed(2)}×: priced ${priced} vs typical ${typical}. Favors buyers.`; }
+  else text = `Straddle FAIR ${ratio.toFixed(2)}×: priced ${priced} vs typical ${typical}.`;
+  const v1 = (d.vix || {})['^VIX1D'];
+  const sub = [`Typical = median move from ${d.at} to the close over ${h.count} days.`,
+    beat != null ? `The move beat the straddle on ${pct0(beat)} of days (≈42% if fairly priced).` : '',
+    v1 ? `VIX1D ${v1.value.toFixed(1)} (higher than ${pct0(v1.percentile_1y)} of the past year).` : '',
+    d.today_event ? `⚑ ${d.today_event} today.` : ''].filter(Boolean).join(' ');
+  return { cls, text, sub };
+}
+
 function renderZ() {
   const d = zData, f = d.front, h = d.history, v = d.vix || {};
-  $('#zEvent').innerHTML = d.today_event ? `<div class="event-banner"><b>Event day: ${fmt.esc(d.today_event)}.</b> Moves are usually bigger than on normal days; compare with "Event days only".</div>` : '';
-  const vixCard = (k, label) => v[k] ? card(label, `${v[k].value.toFixed(1)} <span class="muted">(${pct0(v[k].percentile_1y)} of 1y)</span>`) : '';
+  const verdict = zVerdict(d);
+  $('#zEvent').innerHTML = `<div class="verdict ${verdict.cls}">${verdict.text}<div class="sub">${verdict.sub}</div></div>` +
+    (d.today_event ? `<div class="event-banner"><b>Event day: ${fmt.esc(d.today_event)}.</b> Moves are usually bigger than on normal days; compare with "Event days only".</div>` : '');
+  const vixCard = () => v['^VIX1D'] ? card('VIX1D · VIX9D · VIX',
+    ['^VIX1D', '^VIX9D', '^VIX'].map((k) => v[k] ? v[k].value.toFixed(1) : '—').join(' · ') +
+    (v.term && v.term !== 'normal' ? ' <span class="down">inverted</span>' : '')) : '';
   const others = d.live.filter((x) => (!f || x.expiry !== f.expiry) && x.straddle).map((x) =>
     card(`${x.dte}DTE straddle (${x.expiry.slice(5)})`, `±${fmt.usd(x.straddle)} <span class="muted">(${pct1(x.pct)})</span>`)).join('');
   $('#zCards').innerHTML = card(`${fmt.esc(d.symbol)} price`, fmt.usd(d.spot)) +
     card('As of', `${d.at} ET <span class="muted">(${Math.floor(d.minutes_left / 60)}h ${d.minutes_left % 60}m left)</span>`) +
-    (f ? card(`${f.dte}DTE straddle (priced in)`, `±${fmt.usd(f.straddle)} <span class="muted">(${pct1(f.pct)})</span>`) : card('0DTE straddle', '—')) +
-    card('Typical move to close', h.count ? `${pct1(h.median_abs)} <span class="muted">median · 80% of days &lt; ${pct1(h.p80_abs)}</span>` : '<span class="muted">no bars yet</span>') +
+    (f ? card(`${f.dte}DTE straddle (priced in)`, `±${fmt.usd(f.straddle)} <span class="muted">(${pctA(f.pct)})</span>`) : card('0DTE straddle', '—')) +
+    card('Typical move to close', h.count ? `±${fmt.usd(h.median_abs * d.spot)} <span class="muted">(${pctA(h.median_abs)}) · 80% of days under ${pctA(h.p80_abs)}</span>` : '<span class="muted">no bars yet</span>') +
     card('Move beat the straddle', d.straddle_exceeded_hist == null ? '—' : `${pct0(d.straddle_exceeded_hist)} <span class="muted">of ${h.count} days</span>`) +
-    others + vixCard('^VIX1D', 'VIX1D') + vixCard('^VIX9D', 'VIX9D') + vixCard('^VIX', 'VIX') +
-    (v.term ? card('VIX term structure', v.term === 'normal' ? 'normal' : `<span class="down">${fmt.esc(v.term)}</span>`) : '');
+    others + vixCard();
   const filt = { all: 'all days', normal: 'normal days', events: 'event days' }[d.days_filter];
   $('#zBasis').textContent = h.count ? `history: ${h.count} ${filt}, ${h.first} to ${h.last}, from ${d.at} to the close` : 'history: none yet';
   const hp = (x, k) => x && x[k] != null ? pct0(x[k]) : '—';
+  const dc = (x, k) => x.implied && x.historical && x.implied[k] != null && x.historical[k] != null &&
+    Math.abs(x.implied[k] - x.historical[k]) >= 0.10 ? 'diff' : '';
   $('#zOdds').innerHTML = `<thead><tr><th class="l">Level</th><th>Price</th><th>Move</th>
       <th>Close above<br><span class="muted">market · history</span></th><th>Close below<br><span class="muted">market · history</span></th>
       <th>Touch before close<br><span class="muted">market · history</span></th></tr></thead><tbody>` +
     d.odds.map((x) => `<tr><td class="l">${fmt.esc(x.label)}</td><td>${fmt.num(x.target)}</td><td>${fmt.pct(x.distance)}</td>
-      <td>${hp(x.implied, 'above')} · ${hp(x.historical, 'above')}</td><td>${hp(x.implied, 'below')} · ${hp(x.historical, 'below')}</td>
-      <td>${hp(x.implied, 'touch')} · ${hp(x.historical, 'touch')}</td></tr>`).join('') + '</tbody>';
+      <td class="${dc(x, 'above')}">${hp(x.implied, 'above')} · ${hp(x.historical, 'above')}</td><td class="${dc(x, 'below')}">${hp(x.implied, 'below')} · ${hp(x.historical, 'below')}</td>
+      <td class="${dc(x, 'touch')}">${hp(x.implied, 'touch')} · ${hp(x.historical, 'touch')}</td></tr>`).join('') + '</tbody>';
   if (d.record.length) {
     $('#zRecord').innerHTML = `<thead><tr><th class="l">Time (ET)</th><th>Days</th><th>Avg priced move</th><th>Avg actual move</th>
         <th>Actual ÷ priced</th><th>Move beat straddle</th><th>…normal days</th></tr></thead><tbody>` +
       d.record.map((r) => `<tr><td class="l">${r.slot}</td><td>${r.days}${r.event_days ? ` <span class="muted">(${r.event_days} event)</span>` : ''}</td>
-        <td>${pct1(r.avg_priced)}</td><td>${pct1(r.avg_actual)}</td>
+        <td>${pctA(r.avg_priced)}</td><td>${pctA(r.avg_actual)}</td>
         <td class="${r.ratio < 1 ? 'up' : 'down'}">${r.ratio == null ? '—' : r.ratio.toFixed(2)}</td>
         <td>${pct0(r.exceeded)}</td><td>${pct0(r.exceeded_normal_days)}</td></tr>`).join('') + '</tbody>';
     $('#zRecordNote').textContent = 'Actual ÷ priced below 1 means the straddle overpriced the move (sellers did well); above 1 means it underpriced it (buyers did well). A straddle is beaten about 42% of the time if it is priced fairly. Needs a few weeks of snapshots to mean much.';
@@ -712,16 +748,135 @@ $('#zDays').onchange = loadZ;
 $('#zAddTarget').onclick = () => { const v = parseFloat($('#zTarget').value); if (v > 0) { zTargets = [...zTargets, v].slice(-5); $('#zTarget').value = ''; loadZ(); } };
 $('#zAuto').onchange = () => {
   clearInterval(zTimer); zTimer = null;
-  if ($('#zAuto').checked) zTimer = setInterval(() => { if (!document.hidden && $('#tab-zerodte').classList.contains('active')) loadZ(); }, 60000);
+  try { localStorage.setItem('stocks-analyzer-zauto', $('#zAuto').checked ? '1' : '0'); } catch { /* ignore */ }
+  if ($('#zAuto').checked) zTimer = setInterval(() => {
+    if (!document.hidden && $('#tab-zerodte').classList.contains('active') && !$('#zAt').value) loadZ();
+  }, 60000);
 };
+try { $('#zAuto').checked = localStorage.getItem('stocks-analyzer-zauto') !== '0'; } catch { $('#zAuto').checked = true; }
+$('#zAuto').onchange();
+// Flag stale numbers (no successful update in 3 minutes while the market is open).
+setInterval(() => {
+  const el = document.getElementById('zAge');
+  if (el && zData && zData.in_session) el.classList.toggle('stale', Date.now() - zData.loadedAt > 180000);
+}, 15000);
+// Coming back to the tab after a while: refresh right away.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && zData && $('#tab-zerodte').classList.contains('active') && Date.now() - zData.loadedAt > 60000) loadZ();
+});
+
+// ---- Journal ----
+let jData = null, jSortBy = { key: 'group', desc: false }, jTradeSort = { key: 'open_time', desc: true };
+const timeShort = (iso) => iso ? iso.slice(5, 16).replace('T', ' ') : '—';
+const holdFmt = (m) => m == null ? '—' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.round(m / 1440)}d`;
+
+async function loadJournal(sync = false) {
+  $('#jInfo').textContent = sync ? 'Syncing…' : 'Loading…';
+  try {
+    jData = await api(`/api/journal${sync ? '?sync=1' : ''}`);
+    const when = jData.synced_at ? new Date(jData.synced_at * 1000).toLocaleTimeString() : 'never';
+    $('#jInfo').innerHTML = jData.connected
+      ? `${jData.fills} fills · last sync ${when}${jData.error ? ` · <span class="down">${fmt.esc(jData.error)}</span>` : ''}`
+      : 'Robinhood is not connected: the timed journal needs it (see the Positions tab). The CSV grading below still works.';
+    renderJournal();
+  } catch (err) { $('#jInfo').textContent = err.message; }
+}
+
+function insightHtml(r) {
+  return `<div class="insight"><div class="big">${fmt.esc(r.group)} <span class="muted" style="font-weight:400">· ${fmt.esc(r.dimension)}</span></div>
+    ${r.trades} trades · ${pct0(r.win_rate)} win · avg ${money(r.avg_pl)} · total ${money(r.total_pl)}
+    ${r.reliable ? '' : '<div class="weak">Could be chance: too few trades or too much variation to be sure.</div>'}</div>`;
+}
+
+function renderJournal() {
+  const d = jData, o = d.overall;
+  if (!o.trades) {
+    $('#jSummary').innerHTML = '<p class="muted">No completed trades yet.</p>';
+    ['#jGood', '#jBad', '#jBy', '#jTrades'].forEach((x) => $(x).innerHTML = '');
+    $('#jInsightNote').textContent = '';
+    renderJTrades();
+    return;
+  }
+  $('#jSummary').innerHTML = card('Trades', o.trades) + card('Win rate', pct0(o.win_rate)) + card('Total P/L', money(o.total_pl)) +
+    card('Avg P/L per trade', money(o.avg_pl)) + card('Avg win / loss', `${fmt.usd(o.avg_win)} / ${fmt.usd(o.avg_loss)}`) +
+    card('Profit factor', fmt.num(o.profit_factor)) + card('Largest loss', money(o.largest_loss)) +
+    card('Open', d.open.length);
+  const ins = d.insights;
+  $('#jGood').innerHTML = ins.working.map(insightHtml).join('') || '<p class="muted">Nothing stands out yet.</p>';
+  $('#jBad').innerHTML = ins.not_working.map(insightHtml).join('') || '<p class="muted">Nothing stands out yet.</p>';
+  $('#jInsightNote').textContent = `Conditions with at least ${ins.min_sample} trades, compared with your overall average of ${fmt.usd(o.avg_pl)} per trade. ` +
+    'With many conditions checked, a few will look good or bad by luck alone; trust the ones without the "could be chance" note, and the ones that stay put as trades add up.';
+  if (!$('#jDim').options.length) {
+    $('#jDim').innerHTML = Object.entries(d.dimensions).map(([k, v]) => `<option value="${k}">${fmt.esc(v)}</option>`).join('');
+    $('#jDim').value = 'time_bucket';
+  }
+  renderJBy();
+  renderJTrades();
+}
+
+function renderJBy() {
+  const cols = [
+    { key: 'group', label: d0(jData.dimensions[$('#jDim').value]), f: (r) => fmt.esc(String(r.group).replace(/^\d /, '')) },
+    { key: 'trades', label: 'Trades' }, { key: 'win_rate', label: 'Win rate', f: (r) => pct0(r.win_rate) },
+    { key: 'avg_pl', label: 'Avg P/L', f: (r) => money(r.avg_pl) }, { key: 'total_pl', label: 'Total', f: (r) => money(r.total_pl) },
+    { key: 'avg_win', label: 'Avg win', f: (r) => r.avg_win == null ? '—' : money(r.avg_win) },
+    { key: 'avg_loss', label: 'Avg loss', f: (r) => r.avg_loss == null ? '—' : money(r.avg_loss) },
+    { key: 'profit_factor', label: 'Profit factor', f: (r) => fmt.num(r.profit_factor) },
+    { key: 'reliable', label: 'Reliable?', f: (r) => r.trades < 5 ? '<span class="muted">too few</span>' : r.reliable ? 'yes' : '<span class="muted">could be chance</span>' },
+  ];
+  renderTable($('#jBy'), cols, jData.by[$('#jDim').value] || [], jSortBy, (s) => { jSortBy = s; renderJBy(); });
+}
+const d0 = (s) => fmt.esc(s || '');
+
+function legsText(t) {
+  return t.legs.map((l) => `${l.side === 'short' ? '−' : '+'}${l.qty > 1 ? l.qty : ''}${fmt.num(l.strike, l.strike % 1 ? 1 : 0)}${l.type[0].toUpperCase()}`).join(' ');
+}
+
+function renderJTrades() {
+  const f = $('#jFilter').value;
+  const rows = (jData ? jData.trades : []).filter((t) => f === 'all' || (f === 'open' && t.status !== 'closed') ||
+    (f === 'win' && t.pl > 0) || (f === 'loss' && t.pl != null && t.pl <= 0));
+  const cols = [
+    { key: 'open_time', label: 'Opened', f: (t) => timeShort(t.open_time) },
+    { key: 'symbol', label: 'Trade', l: true, f: (t) => `<b>${fmt.esc(t.symbol)}</b> ${fmt.esc(t.strategy)}<br><span class="muted">${legsText(t)} · exp ${t.expiry.slice(5)}</span>` },
+    { key: 'premium', label: 'Premium', f: (t) => `${fmt.usd(t.premium)} <span class="muted">${t.direction}</span>` },
+    { key: 'pl', label: 'P/L', f: (t) => t.pl == null ? `<span class="muted">${t.status}</span>` : `${money(t.pl)}<br><span class="muted">${fmt.pct(t.pl_pct)}</span>` },
+    { key: 'hold_minutes', label: 'Held', f: (t) => holdFmt(t.hold_minutes) },
+    { key: 'outcome', label: 'Outcome', l: true },
+    { key: 'conditions', label: 'At entry', l: true, f: (t) => {
+      const c = t.conditions || {};
+      return [c.dte_bucket, String(c.time_bucket || '').replace(/^\d /, ''), c.vix1d != null ? `VIX1D ${c.vix1d.toFixed(1)}` : null,
+        c.straddle_ratio != null ? `straddle ${c.straddle_ratio.toFixed(2)}× typical` : null,
+        c.day_move != null ? `day ${fmt.pct(c.day_move)}` : null, c.event !== 'normal day' ? `⚑ ${c.event}` : null]
+        .filter(Boolean).map((x) => `<span class="chip">${x}</span>`).join(''); } },
+    { key: 'note', label: 'Note', l: true, f: (t) => `<textarea class="note" data-id="${fmt.esc(t.id)}" rows="1" placeholder="why / lesson">${fmt.esc(t.note || '')}</textarea>` },
+  ];
+  renderTable($('#jTrades'), cols, rows.slice(0, 300), jTradeSort, (s) => { jTradeSort = s; renderJTrades(); });
+  $('#jTrades').querySelectorAll('textarea.note').forEach((ta) => {
+    ta.onclick = (e) => e.stopPropagation();
+    ta.onchange = () => api(`/api/journal/note/${encodeURIComponent(ta.dataset.id)}`, { method: 'PUT',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: ta.value }) })
+      .then(() => { const t = jData.trades.find((x) => x.id === ta.dataset.id); if (t) t.note = ta.value; });
+  });
+}
+$('#jSync').onclick = () => loadJournal(true);
+$('#jDim').onchange = renderJBy;
+$('#jFilter').onchange = renderJTrades;
+
+setInterval(() => {
+  if (!document.hidden && $('#tab-robinhood').classList.contains('active')) loadRobinhood();
+}, 60000);
 
 // ---- Tabs & boot ----
+const TAB_KEY = 'stocks-analyzer-tab';
 function switchTab(name) {
+  if (!document.getElementById(`tab-${name}`)) name = 'zerodte';
+  try { localStorage.setItem(TAB_KEY, name); } catch { /* ignore */ }
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${name}`));
   if (name === 'sectors') loadSectors();
   if (name === 'portfolio') loadPortfolio();
-  if (name === 'options') loadOptions();
+  if (name === 'journal') { loadJournal(); loadOptions(); }
   if (name === 'zerodte') zInit();
   if (name === 'odds') { loadIvLogStatus(); if (!odds) oddsExpirations(); }
   if (name === 'robinhood') loadRobinhood();
@@ -747,4 +902,7 @@ $('#signin').addEventListener('cancel', (e) => e.preventDefault()); // can't dis
 (async () => {
   watchlist = new Set(await api('/api/watchlist'));
   pollRefresh();
+  let last = 'zerodte';
+  try { last = localStorage.getItem(TAB_KEY) || 'zerodte'; } catch { /* ignore */ }
+  switchTab(last);
 })();

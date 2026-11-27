@@ -13,6 +13,8 @@ header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding
 h1 { font-size: 18px; margin: 0 12px 0 0; }
 nav { display: flex; gap: 4px; }
 .status { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+nav { overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+nav button { white-space: nowrap; }
 button { font: inherit; border: 1px solid var(--border); background: var(--panel); color: var(--text);
          padding: 6px 12px; border-radius: 6px; cursor: pointer; }
 button.active, #refresh { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -59,3 +61,27 @@ td.itm { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 #zChart { height: 300px; }
 .event-banner { background: color-mix(in srgb, #e0a800 18%, var(--panel)); border: 1px solid #e0a800; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
 .notice input[type=text] { min-width: 200px; }
+
+.insights { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.insights h3 { margin-top: 4px; }
+.insight { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; }
+.insight .big { font-size: 16px; font-weight: 600; }
+.insight .weak { color: var(--muted); font-size: 11px; }
+details.csv-grading { margin-top: 20px; } details.csv-grading summary { cursor: pointer; color: var(--muted); }
+.verdict { font-size: 18px; font-weight: 600; padding: 12px 14px; border-radius: 10px; margin-bottom: 12px; border: 1px solid var(--border); background: var(--panel); }
+.verdict.rich { border-color: #e0a800; background: color-mix(in srgb, #e0a800 12%, var(--panel)); }
+.verdict.cheap { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.verdict .sub { font-size: 13px; font-weight: 400; color: var(--muted); margin-top: 4px; }
+.flag { display: inline-block; border-radius: 10px; padding: 1px 8px; margin: 1px 4px 1px 0; font-size: 11px; background: var(--chip); }
+.flag.warn { background: color-mix(in srgb, var(--down) 18%, var(--panel)); color: var(--down); }
+.flag.good { background: color-mix(in srgb, var(--up) 18%, var(--panel)); color: var(--up); }
+td.diff { outline: 2px solid #e0a800; outline-offset: -2px; }
+.stale { color: var(--down); font-weight: 600; }
+textarea.note { width: 100%; min-width: 180px; font: inherit; font-size: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
+@media (max-width: 700px) {
+  main { padding: 10px; }
+  .insights { grid-template-columns: 1fr; }
+  .cards { grid-template-columns: repeat(2, 1fr); }
+  .verdict { font-size: 16px; }
+  th, td { padding: 5px 6px; }
+}

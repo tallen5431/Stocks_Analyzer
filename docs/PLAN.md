@@ -165,6 +165,17 @@ Tradier's API (official and real-time with Greeks, but needs a Tradier account).
 - [x] 0DTE tab: priced vs typical move to the close, intraday odds, straddle track record, VIX context
 - [x] Event-day tags (FOMC, jobs report, user list)
 
+### Journal and readability (built)
+- [x] Trade journal from Robinhood order history with entry conditions and "what's working"
+- [x] Position flags (breached / near strike / take-profit / expiring / long down 50%)
+- [x] Tabs reordered for trading (0DTE, Positions, Journal, Odds first); last tab remembered
+- [x] 0DTE verdict line, auto-refresh with stale warning, outlined market-vs-history gaps
+
+### Next candidates
+- [ ] Phone alerts (ntfy/Pushover) for position flags and rich/cheap straddles
+- [ ] End-of-day report
+- [ ] Rule testing on logged snapshots
+
 ### Also worth doing
 - [ ] Incremental price downloads (only bars newer than the cache)
 - [ ] Fundamentals in the screener: market cap, P/E, dividend yield, next earnings date

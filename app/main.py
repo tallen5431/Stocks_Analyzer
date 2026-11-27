@@ -18,7 +18,7 @@ from datetime import timezone
 
 import numpy as np
 
-from . import (auth, config, events, indicators, intraday, iv_logger, options_data, options_history,
+from . import (auth, config, events, indicators, intraday, iv_logger, journal, options_data, options_history,
                portfolio, prices, probability as pr, robinhood, screener, strategy, universe, zerodte)
 
 STATIC_DIR = config.BASE_DIR / "static"
@@ -387,6 +387,34 @@ def post_ivlog_run():
         return {"started": False, "reason": "already running"}
     threading.Thread(target=iv_logger.run, kwargs={"force": True}, daemon=True).start()
     return {"started": True}
+
+
+# --- Trade journal ------------------------------------------------------------------
+
+@app.get("/api/journal")
+def get_journal(sync: bool = False):
+    import time as _t
+    can_sync = config.DATA_PROVIDER == "demo" or robinhood.client.status().get("connected")
+    stale = not journal.state["synced_at"] or _t.time() - journal.state["synced_at"] > 900
+    if can_sync and (sync or stale):
+        try:
+            journal.sync()
+        except Exception as exc:
+            journal.state["error"] = str(exc)
+    fills = journal.load_fills()
+    rep = journal.report(journal.build_trades(fills)) if fills else {
+        "overall": {"trades": 0}, "by": {}, "insights": {"working": [], "not_working": []},
+        "dimensions": journal.DIMENSIONS, "trades": [], "open": []}
+    return {**rep, "connected": bool(can_sync), "fills": len(fills),
+            "synced_at": journal.state["synced_at"], "error": journal.state["error"]}
+
+
+@app.put("/api/journal/note/{trade_id}")
+def put_journal_note(trade_id: str, body: dict = Body(...)):
+    if len(trade_id) > 80:
+        raise HTTPException(400, "Bad trade id")
+    journal.save_note(trade_id, str(body.get("text", "")))
+    return {"ok": True}
 
 
 # --- 0DTE / intraday ----------------------------------------------------------------

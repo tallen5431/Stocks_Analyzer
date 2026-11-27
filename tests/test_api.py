@@ -142,3 +142,13 @@ def test_zerodte_and_intraday_endpoints(client):
     assert client.put("/api/intraday/config", json={"symbols": [], "interval_minutes": 15}).status_code == 400
     ev = client.put("/api/events", json={"add": {"2026-12-10": "CPI"}, "remove": []}).json()
     assert ev["events"]["2026-12-10"] == "CPI"
+
+
+def test_journal_endpoint(client):
+    from app import intraday
+    intraday.backfill()
+    j = client.get("/api/journal?sync=1").json()
+    assert j["connected"] and j["overall"]["trades"] > 20 and j["trades"][0]["conditions"]
+    tid = j["trades"][0]["id"]
+    assert client.put(f"/api/journal/note/{tid}", json={"text": "test"}).json() == {"ok": True}
+    assert client.get("/api/journal").json()["trades"][0]["note"] == "test"

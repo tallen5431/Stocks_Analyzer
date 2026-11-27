@@ -227,8 +227,41 @@ class Client:
                     "pl_pct": (pl / (avg * qty * mult)) if pl is not None and avg else None,
                     **_greeks(m),
                 })
+            spots = self.quotes([r["underlying"] for r in rows if r["underlying"]])
+            for r in rows:
+                q = spots.get(r["underlying"], {})
+                r["underlying_price"] = _f(q.get("last_extended_hours_trade_price")) or _f(q.get("last_trade_price"))
+                r.update(position_flags(r))
             return sorted(rows, key=lambda r: (r["expiry"] or "", r["underlying"] or ""))
         return self._cached("option_positions", POSITIONS_TTL, fetch)
+
+    def option_order_history(self, since: str | None = None) -> list[dict]:
+        """Filled option orders, flattened to one row per leg fill (read-only GET).
+        since: ISO date; only orders updated on/after it."""
+        def fetch():
+            params = {"updated_at[gte]": since} if since else None
+            raw = self._get_all(f"{API}/options/orders/", params)
+            out = []
+            for o in raw:
+                if o.get("state") != "filled":
+                    continue
+                for leg in o.get("legs", []):
+                    inst = self._instrument(leg["option"])
+                    execs = leg.get("executions") or [{
+                        "price": o.get("price"), "quantity": o.get("processed_quantity") or o.get("quantity"),
+                        "timestamp": o.get("updated_at")}]
+                    for ex in execs:
+                        out.append({
+                            "order_id": o.get("id"), "symbol": o.get("chain_symbol"),
+                            "instrument": leg["option"], "type": inst.get("type"),
+                            "strike": _f(inst.get("strike_price")), "expiry": inst.get("expiration_date"),
+                            "side": leg.get("side"), "effect": leg.get("position_effect"),
+                            "qty": _f(ex.get("quantity")) or 0.0, "price": _f(ex.get("price")) or 0.0,
+                            "time": ex.get("timestamp") or o.get("updated_at"),
+                            "strategy": o.get("opening_strategy") or o.get("closing_strategy"),
+                        })
+            return out
+        return self._cached(f"orders:{since}", 300, fetch)
 
     def expirations(self, symbol: str) -> dict:
         symbol = _check_symbol(symbol)
@@ -287,6 +320,32 @@ class Client:
                     "spot": spot, "expected_move": expected_move(table, spot), "rows": table}
         key = f"chain:{symbol}:{expiration}:{strikes_each_side}:{','.join(f'{p:.2f}' for p in pick or [])}"
         return self._cached(key, CHAIN_TTL, fetch)
+
+
+def position_flags(p: dict) -> dict:
+    """Distance to strike and plain-language flags for one option position."""
+    spot, k = p.get("underlying_price"), p.get("strike")
+    out = {"distance_pct": None, "itm": None, "flags": []}
+    if spot and k:
+        out["distance_pct"] = (k - spot) / spot           # + = strike above the price
+        out["itm"] = spot > k if p.get("type") == "call" else spot < k
+    flags = out["flags"]
+    plp = p.get("pl_pct")
+    if p.get("dte") is not None and p["dte"] <= 0:
+        flags.append("expires today")
+    if p.get("side") == "short":
+        if out["itm"]:
+            flags.append("short strike breached")
+        elif out["distance_pct"] is not None and abs(out["distance_pct"]) < 0.003:
+            flags.append("price within 0.3% of short strike")
+        if plp is not None and plp >= 0.5:
+            flags.append(f"{plp:.0%} of max profit: consider taking it")
+    else:
+        if plp is not None and plp <= -0.5:
+            flags.append(f"down {abs(plp):.0%}")
+        if plp is not None and plp >= 1.0:
+            flags.append(f"up {plp:.0%}")
+    return out
 
 
 # ---- helpers ---------------------------------------------------------------------

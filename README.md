@@ -51,10 +51,11 @@ STOCKS_DATA_PROVIDER=demo ./Start.sh         # synthetic offline data (no intern
 | **Screener** | Every S&P 500 member: price, 1D/1M/3M/YTD/1Y returns, 3-month return vs SPY, RSI(14), distance from 52-week high, 60-day volatility, and signal chips (above/below 200-day, golden/death cross, oversold/overbought, near 52w high). Sort on any column; filter by text, sector, signal or watchlist. |
 | **Sectors** | Median returns per GICS sector and the share of each sector's stocks trading above their 200-day average (a quick breadth gauge). Click a sector to filter the screener. |
 | **Portfolio** | Import a Robinhood CSV: holdings, cost basis, unrealized and realized P/L, dividends, position weights and sector concentration. ETFs and non-S&P names are priced too. |
-| **0DTE** | For short-dated trading in SPY/QQQ (editable list): the live 0DTE, 1DTE and 2DTE straddles (move priced in), the typical move from this time of day to the close, how often that move beat the straddle, odds by the close for any strike (option market vs. history from this time of day), VIX/VIX9D/VIX1D with their 1-year percentiles, today's chart with the straddle range, and the straddle's track record by time slot. Filter to normal or event days. |
+| **Journal** | Your Robinhood option trades (read from your order history), each with the conditions when you entered: time of day, days to expiry, VIX1D, the stock's move that day, event day, and whether the 0DTE straddle was rich or cheap. Shows "working for you / not working" in plain language (with a "could be chance" warning on thin samples), results by any condition, and a note field per trade. The older CSV grading is folded in at the bottom. |
+| **0DTE** | Opens with a one-line verdict (straddle rich / fair / cheap vs the typical move from now, and who that favors). For short-dated trading in SPY/QQQ (editable list): the live 0DTE, 1DTE and 2DTE straddles (move priced in), the typical move from this time of day to the close, how often that move beat the straddle, odds by the close for any strike (option market vs. history from this time of day), VIX/VIX9D/VIX1D with their 1-year percentiles, today's chart with the straddle range, and the straddle's track record by time slot. Filter to normal or event days. |
 | **Odds** | For any symbol and expiry: the expected move, a probability cone on the chart, and the odds of finishing above/below or touching any price, shown two ways: what option prices imply, and what the stock actually did over every past window of the same length (10 years of history). Includes a **strategy builder** (templates or your own 1–4 legs) with a P/L chart, max profit/loss, breakevens, Greeks, chance of profit and average P/L under both kinds of odds, and a simulation of take-profit / stop-loss exits. Also shows IV history and IV rank from the automatic log. |
 | **Options** | Grades your options trades from the Robinhood activity CSV: win rate, P/L, average win vs. loss, profit factor and largest loss, grouped by strategy, days to expiry, bought vs. sold, call vs. put, underlying, weekday or outcome. Lists every round trip and contracts still open. |
-| **Robinhood** | Optional live, read-only connection: stock and option positions with live P/L, IV and Greeks, plus an option chain viewer (bid/ask, spread %, IV, delta, theta, open interest, chance of profit, and the expected move). |
+| **Positions** | Optional live, read-only Robinhood connection, refreshed every minute: option positions with plain-language flags (short strike breached, price near short strike, 50%+ of max profit, expires today, long down 50%), distance to strike, live P/L, IV and Greeks; stock positions; plus an option chain viewer (bid/ask, spread %, IV, delta, theta, open interest, chance of profit, and the expected move). |
 | **Detail** (click any row) | Candlestick chart with SMA 50/200 and an RSI panel, key stats, and a watchlist toggle. |
 
 ### Getting your Robinhood data
@@ -124,8 +125,8 @@ What to know:
   by your user account, and is never sent to the browser.
 - **The token has full account access** (Robinhood offers no read-only kind). The
   safety comes from the app: its Robinhood client can only send GET requests (plus
-  the token-renewal call), and a test fails if any order, cancel or transfer code
-  appears in the app.
+  the token-renewal call), and a test fails if any order-placing, cancel or transfer
+  code appears in the app. The journal reads your order *history* with GET only.
 - Sessions last about a day. The app tries to renew automatically using the refresh
   token; if that fails, run `app.rh_login` again.
 - This is unofficial: Robinhood can change its API or login at any time. Requests are
