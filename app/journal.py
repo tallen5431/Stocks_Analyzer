@@ -47,8 +47,8 @@ def _notes_path():
 
 
 def load_fills() -> list[dict]:
-    p = _fills_path()
-    return json.loads(p.read_text()) if p.exists() else []
+    fills = config.read_json(_fills_path(), [])
+    return fills if isinstance(fills, list) else []
 
 
 def merge_fills(new: list[dict]) -> list[dict]:
@@ -57,7 +57,7 @@ def merge_fills(new: list[dict]) -> list[dict]:
     for f in new:
         merged[key(f)] = f
     out = sorted(merged.values(), key=lambda f: f["time"] or "")
-    _fills_path().write_text(json.dumps(out))
+    config.write_json(_fills_path(), out)
     return out
 
 
@@ -80,8 +80,8 @@ def sync() -> int:
 
 
 def load_notes() -> dict:
-    p = _notes_path()
-    return json.loads(p.read_text()) if p.exists() else {}
+    notes = config.read_json(_notes_path(), {})
+    return notes if isinstance(notes, dict) else {}
 
 
 def save_note(trade_id: str, text: str) -> None:
@@ -91,7 +91,7 @@ def save_note(trade_id: str, text: str) -> None:
         notes[trade_id] = text
     else:
         notes.pop(trade_id, None)
-    _notes_path().write_text(json.dumps(notes, indent=1))
+    config.write_json(_notes_path(), notes, indent=1)
 
 
 # ---- matching -------------------------------------------------------------------
@@ -103,11 +103,24 @@ def _et(ts: str) -> datetime:
     return t.astimezone(pr.ET)
 
 
+_settle_cache: dict[tuple, float | None] = {}
+
+
 def settle_price(symbol: str, expiry: str) -> float | None:
-    bars = intraday.load_bars(symbol, since=expiry)
-    day = bars[bars["date"] == expiry] if not bars.empty else bars
-    if not day.empty and day["time"].iloc[-1] >= "15:50":
-        return float(day["close"].iloc[-1])
+    key = (intraday.version("bars"), symbol, expiry)
+    if key not in _settle_cache:
+        _settle_cache[key] = _settle_uncached(symbol, expiry)
+    return _settle_cache[key]
+
+
+def _settle_uncached(symbol: str, expiry: str) -> float | None:
+    import sqlite3
+    with sqlite3.connect(intraday.db_path()) as c:
+        row = c.execute("SELECT ts, close FROM bars WHERE symbol = ? AND ts >= ? AND ts < ? "
+                        "ORDER BY ts DESC LIMIT 1", (symbol, expiry, expiry + " 99")).fetchone() \
+            if intraday.db_path().exists() else None
+    if row and row[0][11:16] >= "15:50":
+        return float(row[1])
     daily = prices.get_long_history(symbol)
     if daily is not None:
         hit = daily[daily.index.strftime("%Y-%m-%d") == expiry]
@@ -239,6 +252,7 @@ class _Context:
         self.bars: dict[str, pd.DataFrame] = {}
         self.snaps: dict[str, pd.DataFrame] = {}
         self.typical: dict[tuple, float | None] = {}
+        self.days: dict[str, dict] = {}
         vix = prices.get_long_history("^VIX1D")
         year = vix["Close"].tail(252) if vix is not None and not vix.empty else pd.Series(dtype=float)
         self.vix_cuts = (float(year.quantile(1 / 3)), float(year.quantile(2 / 3))) if len(year) > 20 else None
@@ -254,22 +268,21 @@ class _Context:
         return self.snaps[symbol]
 
     def price_at(self, symbol, t: datetime):
-        b = self.bar(symbol)
-        if b.empty:
+        if symbol not in self.days:
+            self.days[symbol] = {d["date"]: d for d in zerodte.cached_index(symbol)}
+        day = self.days[symbol].get(t.strftime("%Y-%m-%d"))
+        if day is None:
             return None, None
-        day = b[b["date"] == t.strftime("%Y-%m-%d")]
         # Bar times are START times: only use bars that had finished by the entry.
-        mins = day["time"].str[:2].astype(int) * 60 + day["time"].str[3:].astype(int)
-        length = day["interval"].map({"1m": 1, "5m": 5}).fillna(5)
-        before = day[mins + length <= t.hour * 60 + t.minute]
-        if before.empty:
+        done = np.flatnonzero(day["mins"] + day["len"] <= t.hour * 60 + t.minute)
+        if not len(done):
             return None, None
-        return float(before["close"].iloc[-1]), float(day["open"].iloc[0])
+        return float(day["close"][done[-1]]), day["open"]
 
     def typical_move(self, symbol, slot):
         key = (symbol, slot)
         if key not in self.typical:
-            w = zerodte.remaining_moves(self.bar(symbol), slot)
+            w = zerodte.moves_for(symbol, slot)
             # A straddle prices the average absolute move, so compare with the mean.
             self.typical[key] = w.get("mean_abs") if w.get("count", 0) >= 10 else None
         return self.typical[key]

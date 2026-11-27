@@ -25,9 +25,9 @@ def _snapshot_path():
 
 def load_snapshot() -> dict:
     global _snapshot
-    path = _snapshot_path()
-    if path.exists():
-        _snapshot = json.loads(path.read_text())
+    snap = config.read_json(_snapshot_path(), None)
+    if isinstance(snap, dict) and isinstance(snap.get("rows"), list):
+        _snapshot = snap
     return _snapshot
 
 
@@ -61,7 +61,7 @@ def refresh(cache: prices.PriceCache | None = None, provider=None) -> dict:
     rows = build_rows(univ, frames, bench["Close"] if bench is not None else None)
     _snapshot = {"updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                  "provider": config.DATA_PROVIDER, "rows": rows}
-    _snapshot_path().write_text(json.dumps(_snapshot))
+    config.write_json(_snapshot_path(), _snapshot)
     return _snapshot
 
 
@@ -91,6 +91,8 @@ def sector_summary(rows: list[dict]) -> list[dict]:
         return []
     df = pd.DataFrame(rows)
     cols = ["chg_1d", "ret_1w", "ret_1m", "ret_3m", "ret_ytd", "ret_1y"]
+    for c in cols + ["price", "sma200"]:  # None (too little history) -> NaN, so comparisons work
+        df[c] = pd.to_numeric(df[c], errors="coerce")
     g = df.groupby("sector")
     out = g[cols].median()
     out["count"] = g.size()

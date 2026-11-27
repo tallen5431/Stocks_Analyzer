@@ -152,3 +152,29 @@ def test_journal_endpoint(client):
     tid = j["trades"][0]["id"]
     assert client.put(f"/api/journal/note/{tid}", json={"text": "test"}).json() == {"ok": True}
     assert client.get("/api/journal").json()["trades"][0]["note"] == "test"
+
+
+
+def test_review2_regressions(client, tmp_path):
+    from app import config, events
+    # 09:30 has no bars before it: rejected instead of silently returning no history
+    assert client.get("/api/zerodte/SPY?at=09:30").status_code == 400
+    # malformed event payloads are a 400, not a crash
+    assert client.put("/api/events", json={"add": ["x"]}).status_code == 400
+    # a corrupt events file falls back to defaults instead of breaking pages
+    (config.DATA_DIR / "events.json").write_text("{not json")
+    assert events.load_user() == {"add": {}, "remove": []}
+    assert client.get("/api/events").status_code == 200
+    # sector summary copes with rows that have no 200-day average
+    from app import screener
+    rows = [{"sector": "Tech", "price": 10.0, "sma200": None, "chg_1d": 0.01, "ret_1w": None,
+             "ret_1m": None, "ret_3m": None, "ret_ytd": None, "ret_1y": None}]
+    assert screener.sector_summary(rows)[0]["pct_above_200d"] == 0.0
+
+
+def test_missing_token_does_not_count_toward_throttle(client):
+    from app.main import app
+    with TestClient(app) as anon:
+        for _ in range(15):
+            assert anon.get("/api/screener").status_code == 401          # no token at all
+        assert anon.get("/api/screener", headers={"Authorization": "Bearer test-token"}).status_code == 200

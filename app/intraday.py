@@ -57,7 +57,21 @@ def _conn():
         dte INTEGER, spot REAL, atm_strike REAL, straddle REAL, atm_iv REAL, skew25 REAL,
         call_volume REAL, put_volume REAL, source TEXT, strikes TEXT,
         PRIMARY KEY (ts, symbol, expiry))""")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_snap_sym_ts ON snapshots(symbol, ts)")
     return c
+
+
+# Bumped whenever bars / snapshots are written, so cached reads know when to reload.
+GEN = {"bars": 0, "snaps": 0}
+_bars_cache: dict[str, tuple[int, pd.DataFrame]] = {}
+_snaps_cache: dict[str, tuple[int, pd.DataFrame]] = {}
+_stats_cache: dict = {}
+_today_cache: dict[str, tuple[float, pd.DataFrame]] = {}
+
+
+def version(kind: str) -> tuple:
+    """Cache key for data of `kind` ("bars"/"snaps"): which database, and its write count."""
+    return (str(db_path()), GEN[kind])
 
 
 # ---- config (editable from the UI) -----------------------------------------------
@@ -68,9 +82,7 @@ def _config_path():
 
 def load_config() -> dict:
     cfg = {"symbols": ["SPY", "QQQ"], "interval_minutes": 15}
-    p = _config_path()
-    if p.exists():
-        cfg.update(json.loads(p.read_text()))
+    cfg.update(config.read_json(_config_path(), {}))
     return cfg
 
 
@@ -86,7 +98,7 @@ def save_config(cfg: dict) -> dict:
     if interval not in (5, 10, 15, 30):
         raise ValueError("Interval must be 5, 10, 15 or 30 minutes")
     clean = {"symbols": syms, "interval_minutes": interval}
-    _config_path().write_text(json.dumps(clean))
+    config.write_json(_config_path(), clean)
     return clean
 
 
@@ -145,6 +157,7 @@ def save_bars(frames: dict[str, pd.DataFrame], interval: str) -> int:
                     for ts, r in zip(df.index, df.to_dict("records"))]
             c.executemany("INSERT OR REPLACE INTO bars VALUES (?,?,?,?,?,?,?,?)", rows)
             n += len(rows)
+    GEN["bars"] += 1
     return n
 
 
@@ -176,27 +189,36 @@ def save_daily_bars() -> int:
 
 
 def load_bars(symbol: str, since: str | None = None) -> pd.DataFrame:
-    """Bars for a symbol, preferring 1-minute data for days that have it."""
-    q = "SELECT ts, interval, open, high, low, close FROM bars WHERE symbol = ?"
-    params: list = [symbol]
-    if since:
-        q += " AND ts >= ?"
-        params.append(since)
-    with _conn() as c:
-        df = pd.read_sql_query(q + " ORDER BY ts", c, params=params)
-    if df.empty:
-        return df
-    df["date"] = df["ts"].str[:10]
-    has_1m = set(df.loc[df["interval"] == "1m", "date"])
-    df = df[(df["interval"] == "1m") | ~df["date"].isin(has_1m)]
-    df["time"] = df["ts"].str[11:16]
-    return df.reset_index(drop=True)
+    """Bars for a symbol, preferring 1-minute data for days that have it.
+    Cached until bars are next written (they change after the close or on a reload).
+    Callers must treat the returned frame as read-only."""
+    hit = _bars_cache.get(symbol)
+    if not hit or hit[0] != version("bars"):
+        with _conn() as c:
+            df = pd.read_sql_query("SELECT ts, interval, open, high, low, close FROM bars "
+                                   "WHERE symbol = ? ORDER BY ts", c, params=[symbol])
+        if not df.empty:
+            df["date"] = df["ts"].str[:10]
+            has_1m = set(df.loc[df["interval"] == "1m", "date"])
+            df = df[(df["interval"] == "1m") | ~df["date"].isin(has_1m)].copy()
+            df["time"] = df["ts"].str[11:16]
+            df = df.reset_index(drop=True)
+        hit = _bars_cache[symbol] = (version("bars"), df)
+    df = hit[1]
+    if since and not df.empty:
+        df = df[df["ts"] >= since]
+    return df
 
 
 def today_bars(symbol: str) -> pd.DataFrame:
-    """Live 1-minute bars for today (not stored until the close)."""
+    """Live 1-minute bars for today (not stored until the close). Cached for 60 s."""
+    hit = _today_cache.get(symbol)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
     frames = _download_bars([symbol], "1d", "1m")
-    return frames.get(symbol, pd.DataFrame())
+    df = frames.get(symbol, pd.DataFrame())
+    _today_cache[symbol] = (time.time(), df)
+    return df
 
 
 # ---- option snapshots -----------------------------------------------------------
@@ -237,6 +259,7 @@ def save_snapshots(rows: list[dict], replace: bool = True) -> None:
     with _conn() as c:
         c.executemany(f"{verb} INTO snapshots VALUES ({','.join('?' * len(SNAP_COLS))})",
                       [tuple(r.get(k) for k in SNAP_COLS) for r in rows])
+    GEN["snaps"] += 1
 
 
 def snapshot_all(slot: dtime | None = None) -> dict:
@@ -265,14 +288,24 @@ def snapshot_all(slot: dtime | None = None) -> dict:
         state["running"] = False
 
 
-def load_snapshots(symbol: str, since: str | None = None) -> pd.DataFrame:
-    q = "SELECT * FROM snapshots WHERE symbol = ?"
-    params: list = [symbol]
-    if since:
-        q += " AND ts >= ?"
-        params.append(since)
-    with _conn() as c:
-        return pd.read_sql_query(q + " ORDER BY ts", c, params=params)
+def load_snapshots(symbol: str, since: str | None = None, full: bool = False) -> pd.DataFrame:
+    """Snapshot rows. The bulky per-strike grid is only read with full=True; the
+    narrow read is cached until the next snapshot is saved."""
+    if full:
+        q, params = "SELECT * FROM snapshots WHERE symbol = ?", [symbol]
+        if since:
+            q += " AND ts >= ?"
+            params.append(since)
+        with _conn() as c:
+            return pd.read_sql_query(q + " ORDER BY ts", c, params=params)
+    hit = _snaps_cache.get(symbol)
+    if not hit or hit[0] != version("snaps"):
+        cols = ", ".join(k for k in SNAP_COLS if k != "strikes")
+        with _conn() as c:
+            df = pd.read_sql_query(f"SELECT {cols} FROM snapshots WHERE symbol = ? ORDER BY ts", c, params=[symbol])
+        hit = _snaps_cache[symbol] = (version("snaps"), df)
+    df = hit[1]
+    return df[df["ts"] >= since] if since and not df.empty else df
 
 
 # ---- scheduler ------------------------------------------------------------------
@@ -342,6 +375,14 @@ def start_scheduler() -> None:
 
 
 def stats() -> dict:
+    key = (version("bars"), version("snaps"))
+    if _stats_cache.get("key") == key:
+        return _stats_cache["value"]
+    _stats_cache["key"], _stats_cache["value"] = key, _stats_uncached()
+    return _stats_cache["value"]
+
+
+def _stats_uncached() -> dict:
     with _conn() as c:
         bars = c.execute("""SELECT symbol, interval, COUNT(DISTINCT substr(ts,1,10)), MIN(ts), MAX(ts)
                             FROM bars GROUP BY symbol, interval""").fetchall()

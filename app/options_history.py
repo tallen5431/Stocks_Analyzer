@@ -56,8 +56,23 @@ def dte_bucket(dte: int) -> str:
     return "expired at open"
 
 
-def match_trades(df: pd.DataFrame) -> dict:
-    """df: activity rows already sorted oldest-first. Returns round trips + open lots."""
+def _underlying_close(symbol: str, day: str) -> float | None:
+    """Daily close of the underlying on `day` (for valuing assignments / exercises)."""
+    from . import prices
+    try:
+        bars = prices.get_long_history(symbol)
+    except Exception:
+        return None
+    if bars is None or bars.empty:
+        return None
+    hit = bars[bars.index.strftime("%Y-%m-%d") <= day]
+    return float(hit["Close"].iloc[-1]) if not hit.empty else None
+
+
+def match_trades(df: pd.DataFrame, settle=_underlying_close) -> dict:
+    """df: activity rows already sorted oldest-first. Returns round trips + open lots.
+    Assignments and exercises are valued at intrinsic value (underlying close that
+    day), not as zero, so an assigned short isn't graded as 'kept the premium'."""
     lots: dict[tuple, list[dict]] = defaultdict(list)   # contract -> FIFO open lots
     trips: list[dict] = []
     unmatched = 0
@@ -93,12 +108,21 @@ def match_trades(df: pd.DataFrame) -> dict:
         close_per = amount / qty if qty and code in CLOSE_CODES else 0.0
         if code in CLOSE_CODES and not amount:
             close_per = _money(rec.get("Price")) * 100 * (1 if code == "STC" else -1)
+        intrinsic = None
+        if code in ("OASGN", "OEXCS"):
+            px = settle(contract[0], min(day, contract[1])) if day else None
+            if px is not None:
+                intrinsic = max(px - contract[3], 0) if contract[2] == "call" else max(contract[3] - px, 0)
         remaining = qty
         for lot in open_lots:
             if remaining <= 1e-9:
                 break
             take = min(lot["qty"], remaining)
-            trips.append(_trip(contract, lot, take, close_per, day, outcome))
+            per = close_per
+            if code in ("OASGN", "OEXCS"):  # long receives intrinsic value, short pays it
+                per = None if intrinsic is None else intrinsic * 100 * (1 if lot["side"] == "long" else -1)
+            trips.append(_trip(contract, lot, take, per, day, outcome if per is not None or code not in ("OASGN", "OEXCS")
+                               else outcome + " (no price)"))
             lot["qty"] -= take
             remaining -= take
         lots[contract] = [l for l in lots[contract] if l["qty"] > 1e-9]
@@ -116,7 +140,7 @@ def match_trades(df: pd.DataFrame) -> dict:
 def _trip(contract, lot, qty, close_per, close_date, outcome) -> dict:
     underlying, expiry, typ, strike = contract
     open_cash = lot["cash_per"] * qty
-    close_cash = close_per * qty
+    close_cash = None if close_per is None else close_per * qty
     dte = (date.fromisoformat(expiry) - date.fromisoformat(lot["date"])).days if lot["date"] else None
     hold = ((date.fromisoformat(close_date) - date.fromisoformat(lot["date"])).days
             if lot["date"] and close_date else None)
@@ -126,12 +150,13 @@ def _trip(contract, lot, qty, close_per, close_date, outcome) -> dict:
         "outcome": outcome, "dte_at_open": dte, "dte_bucket": dte_bucket(dte) if dte is not None else None,
         "hold_days": hold, "weekday": pd.Timestamp(lot["date"]).day_name() if lot["date"] else None,
         "premium": round(abs(open_cash), 2),
-        "pl": round(open_cash + close_cash, 2),
-        "pl_pct": round((open_cash + close_cash) / abs(open_cash), 4) if open_cash else None,
+        "pl": None if close_cash is None else round(open_cash + close_cash, 2),
+        "pl_pct": round((open_cash + close_cash) / abs(open_cash), 4) if open_cash and close_cash is not None else None,
     }
 
 
 def stats(trips: list[dict]) -> dict:
+    trips = [t for t in trips if t.get("pl") is not None]  # unpriced assignments are left out
     if not trips:
         return {"trades": 0}
     pls = [t["pl"] for t in trips]

@@ -45,14 +45,17 @@ def _path():
 
 
 def load_user() -> dict:
-    p = _path()
-    if not p.exists():
-        return {"add": {}, "remove": []}
-    data = json.loads(p.read_text())
-    return {"add": dict(data.get("add", {})), "remove": list(data.get("remove", []))}
+    data = config.read_json(_path(), {})
+    add = data.get("add") if isinstance(data, dict) else None
+    remove = data.get("remove") if isinstance(data, dict) else None
+    return {"add": dict(add) if isinstance(add, dict) else {},
+            "remove": list(remove) if isinstance(remove, list) else []}
 
 
 def save_user(data: dict) -> dict:
+    if not isinstance(data, dict) or not isinstance(data.get("add") or {}, dict) \
+            or not isinstance(data.get("remove") or [], list):
+        raise ValueError('Expected {"add": {"YYYY-MM-DD": "label"}, "remove": ["YYYY-MM-DD"]}')
     add, remove = {}, []
     for d, label in (data.get("add") or {}).items():
         if DATE_RE.match(str(d)):
@@ -61,8 +64,17 @@ def save_user(data: dict) -> dict:
         if DATE_RE.match(str(d)):
             remove.append(str(d))
     clean = {"add": dict(sorted(add.items())), "remove": sorted(set(remove))}
-    _path().write_text(json.dumps(clean, indent=2))
+    config.write_json(_path(), clean, indent=2)
     return clean
+
+
+def warning() -> str | None:
+    """Warn before the built-in FOMC list runs out, so event-day stats stay right."""
+    last = max(FOMC)
+    if date.today().isoformat() > (date.fromisoformat(last) - timedelta(days=45)).isoformat():
+        return (f"Built-in Fed (FOMC) dates end on {last}. Add next year's decision days below "
+                "(federalreserve.gov/monetarypolicy/fomccalendars.htm), or later ones will count as normal days.")
+    return None
 
 
 def all_events() -> dict[str, str]:

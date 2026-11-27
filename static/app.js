@@ -37,12 +37,12 @@ let watchlist = new Set();
 let sort = { key: 'ret_3m', desc: true };
 
 // Generic sortable table: cols = [{key, label, f(row) -> html, l: leftAlign}]
-function renderTable(el, cols, data, sortState, onSort, onClick) {
+function renderTable(el, cols, data, sortState, onSort, onClick, limit = Infinity) {
   const sorted = [...data].sort((a, b) => {
     const x = a[sortState.key], y = b[sortState.key];
     if (x == null) return 1; if (y == null) return -1;
     return (x > y ? 1 : x < y ? -1 : 0) * (sortState.desc ? -1 : 1);
-  });
+  }).slice(0, limit);
   el.innerHTML = `<thead><tr>${cols.map((c) =>
     `<th data-k="${c.key}" class="${c.l ? 'l' : ''}${c.sm === false ? ' hide-sm' : ''}">${c.label}${sortState.key === c.key ? (sortState.desc ? ' ▾' : ' ▴') : ''}</th>`).join('')}</tr></thead>
     <tbody>${sorted.map((r, i) => `<tr data-i="${i}">${cols.map((c) =>
@@ -356,7 +356,7 @@ async function loadExpirations() {
   $('#chainInfo').textContent = 'Loading expirations…';
   try {
     const d = await api(`/api/robinhood/expirations/${encodeURIComponent(sym)}`);
-    $('#chainExp').innerHTML = d.expirations.slice(0, 40).map((e) => `<option>${e}</option>`).join('');
+    $('#chainExp').innerHTML = d.expirations.slice(0, 40).map((e) => `<option>${fmt.esc(e)}</option>`).join('');
     $('#chainInfo').textContent = '';
   } catch (err) { $('#chainInfo').textContent = err.message; }
 }
@@ -408,7 +408,7 @@ async function oddsExpirations() {
   $('#oddsInfo').textContent = 'Loading expirations…';
   try {
     const d = await api(`/api/options/expirations/${encodeURIComponent(sym)}`);
-    $('#oddsExp').innerHTML = d.expirations.slice(0, 40).map((e) => `<option>${e}</option>`).join('');
+    $('#oddsExp').innerHTML = d.expirations.slice(0, 40).map((e) => `<option>${fmt.esc(e)}</option>`).join('');
     // Default to the first expiry about a week or more out.
     const wk = d.expirations.find((e) => (new Date(e) - new Date()) / 864e5 >= 6);
     if (wk) $('#oddsExp').value = wk;
@@ -416,16 +416,20 @@ async function oddsExpirations() {
   } catch (err) { $('#oddsInfo').textContent = err.message; }
 }
 
+let oddsSeq = 0;
 async function loadOdds() {
   const sym = $('#oddsSym').value.trim().toUpperCase();
   if (!$('#oddsExp').value) await oddsExpirations();
   const exp = $('#oddsExp').value; if (!sym || !exp) return;
+  const seq = ++oddsSeq;
   $('#oddsInfo').textContent = 'Loading…';
   try {
     const q = oddsTargets.length ? `&targets=${oddsTargets.join(',')}` : '';
-    [odds, oddsChain] = await Promise.all([
-      api(`/api/odds/${encodeURIComponent(sym)}?expiration=${exp}${q}`),
-      api(`/api/options/chain/${encodeURIComponent(sym)}?expiration=${exp}`)]);
+    const [o, ch] = await Promise.all([
+      api(`/api/odds/${encodeURIComponent(sym)}?expiration=${encodeURIComponent(exp)}${q}`),
+      api(`/api/options/chain/${encodeURIComponent(sym)}?expiration=${encodeURIComponent(exp)}`)]);
+    if (seq !== oddsSeq) return;  // a newer request was made while this one ran
+    [odds, oddsChain] = [o, ch];
     $('#oddsInfo').textContent = `Data: ${odds.source}`;
     $('#oddsBody').hidden = false;
     renderOdds();
@@ -636,19 +640,29 @@ async function zInit() {
   if (!zData) loadZ();
 }
 
-async function loadZ() {
+let zSeq = 0, zLoading = false;
+async function loadZ(fromTimer = false) {
   const sym = $('#zSym').value; if (!sym) return;
+  if (fromTimer && zLoading) return;  // don't pile up refreshes on a slow connection
+  const seq = ++zSeq;
+  zLoading = true;
   const params = new URLSearchParams({ days: $('#zDays').value });
   if ($('#zAt').value) params.set('at', $('#zAt').value);
   if (zTargets.length) params.set('targets', zTargets.join(','));
   $('#zInfo').textContent = 'Loading…';
   try {
-    zData = await api(`/api/zerodte/${encodeURIComponent(sym)}?${params}`);
+    const data = await api(`/api/zerodte/${encodeURIComponent(sym)}?${params}`);
+    if (seq !== zSeq) return;  // the symbol/time changed while this was loading
+    zData = data;
     zData.loadedAt = Date.now();
     $('#zInfo').innerHTML = `${zData.in_session ? 'Market open' : 'Market closed: last quotes'} · data: ${zData.front ? fmt.esc(zData.front.source) : '—'} · updated <span id="zAge">${new Date().toLocaleTimeString()}</span>`;
     $('#zBody').hidden = false;
     renderZ();
-  } catch (err) { $('#zInfo').textContent = err.message; }
+  } catch (err) {
+    if (seq === zSeq) $('#zInfo').textContent = err.message;
+  } finally {
+    if (seq === zSeq) zLoading = false;
+  }
 }
 
 // "1.18× expensive" style tag, same thresholds and colors as the verdict.
@@ -772,7 +786,9 @@ async function loadEvents() {
   const d = await api('/api/events');
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });  // YYYY-MM-DD in ET
   const soon = Object.entries(d.events).filter(([k]) => k >= today).sort().slice(0, 8);
+  if (d.warning) document.querySelector('details.data-panel').open = true;
   $('#zEvents').innerHTML = `<b>Event days</b> <span class="hint">(FOMC and jobs-report days built in; add CPI and others yourself)</span><br>
+    ${d.warning ? `<div class="event-banner">${fmt.esc(d.warning)}</div>` : ''}
     Upcoming: ${soon.map(([k, v]) => `${k} ${fmt.esc(v)}`).join(' · ') || 'none listed'}
     <div class="filters" style="margin-top:8px">
       <input id="evDate" type="date"> <input id="evLabel" type="text" placeholder="Label, e.g. CPI" style="min-width:120px">
@@ -795,7 +811,7 @@ $('#zAuto').onchange = () => {
   clearInterval(zTimer); zTimer = null;
   try { localStorage.setItem('stocks-analyzer-zauto', $('#zAuto').checked ? '1' : '0'); } catch { /* ignore */ }
   if ($('#zAuto').checked) zTimer = setInterval(() => {
-    if (!document.hidden && $('#tab-zerodte').classList.contains('active') && !$('#zAt').value) loadZ();
+    if (!document.hidden && $('#tab-zerodte').classList.contains('active') && !$('#zAt').value) loadZ(true);
   }, 60000);
 };
 try { $('#zAuto').checked = localStorage.getItem('stocks-analyzer-zauto') !== '0'; } catch { $('#zAuto').checked = true; }
@@ -807,7 +823,7 @@ setInterval(() => {
 }, 15000);
 // Coming back to the tab after a while: refresh right away.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && zData && $('#tab-zerodte').classList.contains('active') && Date.now() - zData.loadedAt > 60000) loadZ();
+  if (!document.hidden && zData && $('#tab-zerodte').classList.contains('active') && Date.now() - zData.loadedAt > 60000) loadZ(true);
 });
 
 // ---- Journal ----
@@ -815,10 +831,14 @@ let jData = null, jSortBy = { key: 'group', desc: false }, jTradeSort = { key: '
 const timeShort = (iso) => iso ? iso.slice(5, 16).replace('T', ' ') : '—';
 const holdFmt = (m) => m == null ? '—' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.round(m / 1440)}d`;
 
+let jSeq = 0;
 async function loadJournal(sync = false) {
+  const seq = ++jSeq;
   $('#jInfo').textContent = sync ? 'Syncing…' : 'Loading…';
   try {
-    jData = await api(`/api/journal${sync ? '?sync=1' : ''}`);
+    const data = await api(`/api/journal${sync ? '?sync=1' : ''}`);
+    if (seq !== jSeq) return;
+    jData = data;
     const when = jData.synced_at ? new Date(jData.synced_at * 1000).toLocaleTimeString() : 'never';
     $('#jInfo').innerHTML = jData.connected
       ? `${jData.fills} fills · last sync ${when}${jData.error ? ` · <span class="down">${fmt.esc(jData.error)}</span>` : ''}` +
@@ -895,11 +915,11 @@ function renderJTrades() {
       const c = t.conditions || {};
       return [c.dte_bucket, String(c.time_bucket || '').replace(/^\d /, ''), c.vix1d != null ? `VIX1D ${c.vix1d.toFixed(1)}` : null,
         c.straddle_ratio != null ? `options ${c.straddle_ratio.toFixed(2)}× ${c.straddle_ratio > 1.15 ? 'expensive' : c.straddle_ratio < 0.85 ? 'cheap' : 'fair'}` : null,
-        c.day_move != null ? `day ${fmt.pct(c.day_move)}` : null, c.event !== 'normal day' ? `⚑ ${c.event}` : null]
+        c.day_move != null ? `day ${fmt.pct(c.day_move)}` : null, c.event !== 'normal day' ? `⚑ ${fmt.esc(c.event)}` : null]
         .filter(Boolean).map((x) => `<span class="chip">${x}</span>`).join(''); } },
     { key: 'note', sm: false, label: 'Note', l: true, f: (t) => `<textarea class="note" data-id="${fmt.esc(t.id)}" rows="1" placeholder="why / lesson">${fmt.esc(t.note || '')}</textarea>` },
   ];
-  renderTable($('#jTrades'), cols, rows.slice(0, 300), jTradeSort, (s) => { jTradeSort = s; renderJTrades(); });
+  renderTable($('#jTrades'), cols, rows, jTradeSort, (s) => { jTradeSort = s; renderJTrades(); }, null, 300);
   $('#jTrades').querySelectorAll('textarea.note').forEach((ta) => {
     ta.onclick = (e) => e.stopPropagation();
     ta.onchange = () => api(`/api/journal/note/${encodeURIComponent(ta.dataset.id)}`, { method: 'PUT',

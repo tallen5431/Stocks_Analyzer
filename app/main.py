@@ -127,8 +127,8 @@ def _watchlist_path():
 
 
 def _load_watchlist() -> list[str]:
-    p = _watchlist_path()
-    return json.loads(p.read_text()) if p.exists() else []
+    wl = config.read_json(_watchlist_path(), [])
+    return wl if isinstance(wl, list) else []
 
 
 @app.get("/api/watchlist")
@@ -139,7 +139,7 @@ def get_watchlist():
 @app.put("/api/watchlist")
 def put_watchlist(symbols: list[str] = Body(...)):
     clean = sorted({s.strip().upper().replace(".", "-") for s in symbols if s.strip()})
-    _watchlist_path().write_text(json.dumps(clean))
+    config.write_json(_watchlist_path(), clean)
     return clean
 
 
@@ -423,8 +423,8 @@ def _hhmm(at: str | None) -> str | None:
     if not at:
         return None
     import re
-    if not re.match(r"^\d{2}:\d{2}$", at) or not "09:30" <= at <= "15:59":
-        raise HTTPException(400, "Time must be HH:MM between 09:30 and 15:59 ET")
+    if not re.match(r"^\d{2}:\d{2}$", at) or not "09:35" <= at <= "15:55":
+        raise HTTPException(400, "Time must be HH:MM between 09:35 and 15:55 ET")
     return at
 
 
@@ -456,8 +456,7 @@ def get_zerodte(symbol: str, at: str | None = None, targets: str | None = None, 
                      "atm_iv": options_data.atm_iv(c), "source": c.get("source")})
     front = next((x for x in live if x.get("straddle")), None)
 
-    bars = intraday.load_bars(symbol)
-    win = zerodte.remaining_moves(bars, at, exclude_events=days == "normal", only_events=days == "events")
+    win = zerodte.moves_for(symbol, at, days)
     straddle = front["straddle"] if front else None
     labels = []
     if straddle:
@@ -538,12 +537,15 @@ def post_intraday_backfill():
 
 @app.get("/api/events")
 def get_events():
-    return {"events": events.all_events(), "user": events.load_user()}
+    return {"events": events.all_events(), "user": events.load_user(), "warning": events.warning()}
 
 
 @app.put("/api/events")
 def put_events(body: dict = Body(...)):
-    return {"user": events.save_user(body), "events": events.all_events()}
+    try:
+        return {"user": events.save_user(body), "events": events.all_events(), "warning": events.warning()}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 # --- UI -------------------------------------------------------------------------

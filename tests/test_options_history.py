@@ -61,3 +61,19 @@ def test_group_without_losses_has_no_largest_loss():
     s = oh.stats([{"pl": 10.0, "side": "short", "outcome": "closed"},
                   {"pl": 5.0, "side": "short", "outcome": "closed"}])
     assert s["largest_loss"] is None and s["avg_loss"] is None and s["win_rate"] == 1.0
+
+
+def test_assignment_is_valued_at_intrinsic(monkeypatch):
+    import pandas as pd
+    csv = """"Activity Date","Process Date","Settle Date","Instrument","Description","Trans Code","Quantity","Price","Amount"
+"3/24/2025","3/24/2025","3/25/2025","AAPL","Option Assigned AAPL 3/21/2025 Put $220.00","OASGN","1","",""
+"3/03/2025","3/03/2025","3/04/2025","AAPL","AAPL 3/21/2025 Put $220.00","STO","1","$2.00","$199.95"
+"""
+    df = pd.read_csv(__import__("io").StringIO(csv), dtype=str)
+    df["_date"] = pd.to_datetime(df["Activity Date"])
+    df = df.sort_values("_date")
+    res = oh.match_trades(df, settle=lambda sym, day: 210.0)   # AAPL closed at 210 on expiry
+    [t] = res["trips"]
+    assert t["pl"] == round(199.95 - 1000, 2) and t["outcome"] == "assigned"   # not a +$200 "win"
+    res = oh.match_trades(df, settle=lambda sym, day: None)
+    assert res["trips"][0]["pl"] is None and oh.stats(res["trips"]) == {"trades": 0}

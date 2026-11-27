@@ -112,14 +112,25 @@ class PriceCache:
         return {s: df for s in symbols if (df := self.get(s)) is not None}
 
 
+_hist_attempts: dict[str, float] = {}
+
+
 def get_history(symbol: str, cache: PriceCache, provider=None) -> pd.DataFrame | None:
-    """Cached bars for one symbol, fetching (and caching) on a miss."""
+    """Cached daily bars for one symbol; re-downloaded once a newer session has closed
+    (ETFs and non-S&P names aren't covered by the screener refresh)."""
     df = cache.get(symbol)
-    if df is None:
-        fetched = (provider or get_provider()).history([symbol], config.HISTORY_PERIOD)
+    stale = df is None or df.index[-1].date() < last_completed_session()
+    if stale and (df is None or time.time() - _hist_attempts.get(symbol, 0) > 3600):
+        _hist_attempts[symbol] = time.time()
+        try:
+            fetched = (provider or get_provider()).history([symbol], config.HISTORY_PERIOD)
+        except Exception:
+            fetched = {}
         if symbol in fetched:
-            cache.put({symbol: fetched[symbol]})
-            df = fetched[symbol]
+            fresh = fetched[symbol][fetched[symbol].index.date <= last_completed_session()]
+            if not fresh.empty:
+                cache.put({symbol: fresh})
+                df = fresh
     return df
 
 

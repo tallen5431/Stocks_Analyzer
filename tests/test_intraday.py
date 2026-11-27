@@ -58,8 +58,9 @@ def test_backfill_snapshot_and_stats(tmpdata):
     assert intraday.backfill() > 0 and not intraday.needs_backfill()
     r = intraday.snapshot_all()
     assert r["saved"] == 6 and not r["errors"]                    # 2 symbols x 3 expiries
-    snaps = intraday.load_snapshots("SPY")
+    snaps = intraday.load_snapshots("SPY", full=True)
     assert set(snaps["dte"]) >= {0} and snaps["straddle"].notna().all()
+    assert "strikes" not in intraday.load_snapshots("SPY").columns   # narrow read by default
     assert snaps["ts"].iloc[0][-1] in "05"                        # manual run rounded to 5 minutes
     grid = json.loads(snaps["strikes"].iloc[0])
     assert grid and {"k", "c_mark", "p_mark"} <= grid[0].keys()
@@ -127,3 +128,17 @@ def test_manual_bar_reload_does_not_skip_after_close_save(tmpdata, monkeypatch):
     monkeypatch.setattr(intraday, "_download_bars", lambda syms, period, interval: {})
     intraday.save_daily_bars()                    # e.g. "Reload bars" at 11am
     assert intraday.state["bars_date"] is None
+
+
+
+def test_caches_refresh_after_writes(tmpdata):
+    from app import zerodte
+    intraday.backfill()
+    a = intraday.load_bars("SPY")
+    assert intraday.load_bars("SPY") is a                      # cached
+    w1 = zerodte.moves_for("SPY", "11:30")
+    assert zerodte.moves_for("SPY", "11:30") is w1
+    intraday.save_bars(intraday._download_bars(["SPY"], "1d", "1m"), "1m")
+    assert intraday.load_bars("SPY") is not a                  # reloaded after a write
+    fast = zerodte.remaining_moves(intraday.load_bars("SPY"), "11:30")
+    assert fast["count"] == zerodte.moves_for("SPY", "11:30")["count"]

@@ -59,9 +59,18 @@ def spot(symbol: str) -> float | None:
         return robinhood.client.spot(symbol)
     if src == "demo":
         return float(prices.get_history(symbol, prices.PriceCache())["Close"].iloc[-1])
+    hit = _yf_spot_cache.get(symbol)
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
     import yfinance as yf
     hist = yf.Ticker(symbol).history(period="1d", interval="1m")
-    return float(hist["Close"].iloc[-1]) if not hist.empty else None
+    value = float(hist["Close"].iloc[-1]) if not hist.empty else None
+    _yf_spot_cache[symbol] = (time.time(), value)
+    return value
+
+
+_yf_spot_cache: dict[str, tuple[float, float | None]] = {}
+_yf_chain_cache: dict[tuple, tuple[float, tuple]] = {}
 
 
 def chain(symbol: str, expiration: str, strikes_each_side: int = 10,
@@ -137,11 +146,19 @@ def _side(bid, ask, last, iv, oi, vol):
 
 
 def _yf_chain(symbol, expiration):
+    """Yahoo chain for one expiry, cached 60 s (each call is a slow network request)."""
+    hit = _yf_chain_cache.get((symbol, expiration))
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    result = _yf_chain_fetch(symbol, expiration)
+    _yf_chain_cache[(symbol, expiration)] = (time.time(), result)
+    return result
+
+
+def _yf_chain_fetch(symbol, expiration):
     import yfinance as yf
-    t = yf.Ticker(symbol)
-    oc = t.option_chain(expiration)
-    hist = t.history(period="5d", auto_adjust=True)
-    spot = float(hist["Close"].iloc[-1]) if not hist.empty else None
+    oc = yf.Ticker(symbol).option_chain(expiration)
+    spot_px = spot(symbol)
     rows: dict[float, dict] = {}
     for kind, df in (("call", oc.calls), ("put", oc.puts)):
         for r in df.to_dict("records"):
@@ -149,7 +166,7 @@ def _yf_chain(symbol, expiration):
             rows.setdefault(k, {"strike": k})[kind] = _side(
                 r.get("bid"), r.get("ask"), r.get("lastPrice"), r.get("impliedVolatility"),
                 r.get("openInterest"), r.get("volume"))
-    return list(rows.values()), spot
+    return list(rows.values()), spot_px
 
 
 # ---- demo source (deterministic, offline) -------------------------------------------

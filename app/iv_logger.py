@@ -93,7 +93,8 @@ def snapshot_symbol(symbol: str, today: date | None = None) -> dict:
     if above:
         picks.add(above[0])
 
-    spot = float(bars["Close"].iloc[-1]) if bars is not None else None
+    # Pick strikes around the live price; a stale daily close would pick the wrong strikes.
+    spot = options_data.spot(symbol) or (float(bars["Close"].iloc[-1]) if bars is not None else None)
     chains = {}
     for e in sorted(picks):
         guess = spot or 100.0

@@ -17,33 +17,82 @@ from datetime import date, datetime
 import numpy as np
 import pandas as pd
 
-from . import events, intraday, prices, probability as pr
+from . import config, events, intraday, prices, probability as pr
 
 MIN_LAST_BAR = "15:50"  # days ending earlier are half-days: skipped
 
 
-def remaining_moves(bars: pd.DataFrame, at: str, exclude_events: bool = False,
-                    only_events: bool = False) -> dict:
-    """bars: intraday.load_bars() frame. at: 'HH:MM' ET."""
+def day_index(bars: pd.DataFrame) -> list[dict]:
+    """Per complete day: bar start minutes, closes, and highs/lows from each bar to
+    the close (running max/min from the end), so any time of day is a lookup."""
+    out = []
     if bars.empty:
+        return out
+    mins_all = bars["time"].str[:2].astype(int).to_numpy() * 60 + bars["time"].str[3:].astype(int).to_numpy()
+    length_all = np.where(bars["interval"].to_numpy() == "1m", 1, 5)
+    close_all, high_all, low_all = (bars[c].to_numpy(float) for c in ("close", "high", "low"))
+    dates = bars["date"].to_numpy()
+    bounds = np.flatnonzero(np.r_[True, dates[1:] != dates[:-1], True])
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        if bars["time"].iat[b - 1] < MIN_LAST_BAR:
+            continue  # half day / incomplete
+        out.append({"date": dates[a], "mins": mins_all[a:b], "len": length_all[a:b], "close": close_all[a:b],
+                    "open": float(bars["open"].iat[a]),
+                    "hi_to_close": np.maximum.accumulate(high_all[a:b][::-1])[::-1],
+                    "lo_to_close": np.minimum.accumulate(low_all[a:b][::-1])[::-1]})
+    return out
+
+
+_index_cache: dict[str, tuple[int, list]] = {}
+_moves_cache: dict[tuple, dict] = {}
+
+
+def cached_index(symbol: str) -> list[dict]:
+    hit = _index_cache.get(symbol)
+    if not hit or hit[0] != intraday.version("bars"):
+        hit = _index_cache[symbol] = (intraday.version("bars"), day_index(intraday.load_bars(symbol)))
+    return hit[1]
+
+
+def _events_version() -> float:
+    p = config.DATA_DIR / "events.json"
+    return p.stat().st_mtime if p.exists() else 0.0
+
+
+def moves_for(symbol: str, at: str, days: str = "all") -> dict:
+    """remaining_moves for a stored symbol, cached until bars or the event list change."""
+    key = (symbol, at, days, intraday.version("bars"), _events_version())
+    if key not in _moves_cache:
+        if len(_moves_cache) > 2000:
+            _moves_cache.clear()
+        _moves_cache[key] = remaining_moves(None, at, exclude_events=days == "normal",
+                                            only_events=days == "events", index=cached_index(symbol))
+    return _moves_cache[key]
+
+
+def remaining_moves(bars: pd.DataFrame | None, at: str, exclude_events: bool = False,
+                    only_events: bool = False, index: list | None = None) -> dict:
+    """Move from `at` ('HH:MM' ET) to the close on every complete stored day.
+    Pass a load_bars() frame, or a precomputed day_index() as `index`."""
+    idx = index if index is not None else day_index(bars if bars is not None else pd.DataFrame())
+    if not idx:
         return {"count": 0}
     ev = events.all_events()
+    h, m = map(int, at.split(":"))
+    at_min = h * 60 + m
     end, hi, lo, days = [], [], [], []
-    for d, g in bars.groupby("date", sort=True):
-        is_event = d in ev
+    for d in idx:
+        is_event = d["date"] in ev
         if (exclude_events and is_event) or (only_events and not is_event):
             continue
-        if g["time"].iloc[-1] < MIN_LAST_BAR:
+        k = int(np.searchsorted(d["mins"], at_min))   # first bar starting at/after `at`
+        if k == 0 or k >= len(d["mins"]):
             continue
-        before = g[g["time"] < at]          # bars that finished by `at`
-        after = g[g["time"] >= at]
-        if before.empty or after.empty:
-            continue
-        p0 = float(before["close"].iloc[-1])
-        end.append(float(after["close"].iloc[-1]) / p0)
-        hi.append(float(after["high"].max()) / p0)
-        lo.append(float(after["low"].min()) / p0)
-        days.append(d)
+        p0 = d["close"][k - 1]                       # last bar that started before `at`
+        end.append(d["close"][-1] / p0)
+        hi.append(d["hi_to_close"][k] / p0)
+        lo.append(d["lo_to_close"][k] / p0)
+        days.append(d["date"])
     if not end:
         return {"count": 0}
     end, hi, lo = np.array(end), np.array(hi), np.array(lo)
@@ -66,16 +115,10 @@ def straddle_record(symbol: str, since: str | None = None) -> list[dict]:
     snaps = snaps[(snaps["dte"] == 0) & snaps["straddle"].notna() & snaps["spot"].notna()]
     if snaps.empty:
         return []
-    bars = intraday.load_bars(symbol, since)
     now = datetime.now(pr.ET)
     today_done = now.strftime("%H:%M") >= "16:05"
-    closes = {}
-    if not bars.empty:
-        for d, g in bars.groupby("date"):
-            if d == now.date().isoformat() and not today_done:
-                continue  # today's close isn't final yet
-            if g["time"].iloc[-1] >= MIN_LAST_BAR:
-                closes[d] = float(g["close"].iloc[-1])
+    closes = {d["date"]: float(d["close"][-1]) for d in cached_index(symbol)
+              if not (d["date"] == now.date().isoformat() and not today_done)}  # today's close isn't final yet
     ev = events.all_events()
     rows = []
     for slot, g in snaps.assign(date=snaps["ts"].str[:10], slot=snaps["ts"].str[11:16]).groupby("slot"):

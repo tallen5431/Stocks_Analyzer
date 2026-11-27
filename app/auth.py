@@ -56,11 +56,13 @@ def throttled(ip: str) -> bool:
 
 def check(header_value: str | None, expected: str, ip: str) -> int:
     """Returns an HTTP status: 200 ok, 401 bad/missing token, 429 throttled."""
-    if throttled(ip):
-        return 429
     supplied = ""
     if header_value and header_value.lower().startswith("bearer "):
         supplied = header_value[7:].strip()
+    if not supplied:
+        return 401  # not signed in yet: not a guess, so don't count it toward the throttle
+    if throttled(ip):
+        return 429
     if supplied and hmac.compare_digest(supplied.encode(), expected.encode()):
         return 200
     _failures[ip].append(time.time())

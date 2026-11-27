@@ -110,12 +110,12 @@ def _path():
 
 
 def save(portfolio: dict) -> None:
-    _path().write_text(json.dumps(portfolio, indent=2))
+    config.write_json(_path(), portfolio, indent=2)
 
 
 def load() -> dict | None:
-    p = _path()
-    return json.loads(p.read_text()) if p.exists() else None
+    pf = config.read_json(_path(), None)
+    return pf if isinstance(pf, dict) else None
 
 
 def valuate(portfolio: dict, quotes: dict[str, dict]) -> dict:
