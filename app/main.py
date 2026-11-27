@@ -9,18 +9,20 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, indicators, portfolio, prices, screener, universe
+from . import auth, config, indicators, options_history, portfolio, prices, robinhood, screener, universe
 
 STATIC_DIR = config.BASE_DIR / "static"
 cache: prices.PriceCache | None = None
+APP_TOKEN: str = ""
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global cache
+    global cache, APP_TOKEN
+    APP_TOKEN = auth.load_or_create_token()
     cache = prices.PriceCache()
     if not screener.load_snapshot()["rows"]:
         screener.start_refresh()  # first run: build the snapshot in the background
@@ -28,6 +30,28 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Stocks Analyzer", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def require_app_token(request: Request, call_next):
+    """Every /api/* call needs the app token; the static page itself is public."""
+    if request.url.path.startswith("/api/"):
+        ip = request.client.host if request.client else "?"
+        code = auth.check(request.headers.get("authorization"), APP_TOKEN, ip)
+        if code == 429:
+            return JSONResponse({"detail": "Too many failed sign-ins; wait 10 minutes"}, status_code=429)
+        if code != 200:
+            return JSONResponse({"detail": "Sign in required"}, status_code=401)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+@app.get("/api/auth/check")
+def auth_check():
+    return {"ok": True}
 
 
 @app.get("/api/health")
@@ -148,6 +172,60 @@ def get_portfolio():
                 quotes[sym] = {"price": float(close.iloc[-1]),
                                "chg_1d": float(close.iloc[-1] / close.iloc[-2] - 1)}
     return portfolio.valuate(pf, quotes)
+
+
+@app.get("/api/options/history")
+def get_options_history():
+    pf = portfolio.load() or {}
+    opts = pf.get("options")
+    if not opts:
+        return {"empty": True, "has_portfolio": bool(pf), "source": pf.get("source")}
+    return {**options_history.report(opts["trips"]), "trips": opts["trips"],
+            "open": opts["open"], "unmatched_rows": opts.get("unmatched_rows", 0),
+            "imported_at": pf.get("imported_at")}
+
+
+# --- Robinhood (read-only) --------------------------------------------------------
+
+def _rh(fn):
+    try:
+        return fn()
+    except robinhood.NotConnected as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:  # network / API changes: report, don't crash
+        raise HTTPException(502, f"Robinhood request failed: {exc}")
+
+
+@app.get("/api/robinhood/status")
+def rh_status():
+    return robinhood.client.status()
+
+
+@app.get("/api/robinhood/positions")
+def rh_positions():
+    return _rh(lambda: {"stocks": robinhood.client.stock_positions(),
+                        "options": robinhood.client.option_positions()})
+
+
+@app.get("/api/robinhood/expirations/{symbol}")
+def rh_expirations(symbol: str):
+    return _rh(lambda: robinhood.client.expirations(symbol))
+
+
+@app.get("/api/robinhood/chain/{symbol}")
+def rh_chain(symbol: str, expiration: str, strikes: int = 10):
+    return _rh(lambda: robinhood.client.chain(symbol, expiration, strikes))
+
+
+@app.delete("/api/robinhood/session")
+def rh_disconnect():
+    """Kill switch: delete the saved Robinhood session from this server."""
+    p = robinhood.client.path
+    if p.exists():
+        p.unlink()
+    return {"deleted": True}
 
 
 @app.delete("/api/portfolio")

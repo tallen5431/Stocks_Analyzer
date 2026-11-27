@@ -79,14 +79,17 @@ transaction history.
 
 ### Next phases, ranked by value added
 
+Steps 2–4 are built. Step 4 also includes a basic chain viewer (IV, Greeks, spread,
+open interest, expected move) as a first piece of step 5.
+
 Ordered by what most improves decisions per hour of work. Each step builds on the
 one before it.
 
 | # | Step | Value | Effort | Needs |
 |---|---|---|---|---|
-| 2 | **App access token** (`STOCKS_APP_TOKEN`) | Required before any brokerage access | S | — |
-| 3 | **Options in the CSV import**: grade your own trades | Highest. Shows what actually works for you | M | Nothing new |
-| 4 | **Robinhood read-only session** (see below) | Real-time chains with Greeks, plus live positions | M | Step 2 |
+| 2 ✅ | **App access token** (`STOCKS_APP_TOKEN`) | Required before any brokerage access | S | — |
+| 3 ✅ | **Options in the CSV import**: grade your own trades | Highest. Shows what actually works for you | M | Nothing new |
+| 4 ✅ | **Robinhood read-only session** (see below) | Real-time chains with Greeks, plus live positions | M | Step 2 |
 | 5 | **Options tab**: IV vs. realized volatility, IV rank, expected move, liquidity, event warnings | Stops overpaying for premium | M | Step 4 (or yfinance, delayed) |
 | 6 | **Trade calculator**: breakeven, max loss, probability of profit/touch, theta per day, P/L curve | Better entries and sizing | M | Step 5 |
 | 7 | **Open-position monitor**: live P/L, Greeks, days to expiry, "50% of max profit" and "breakeven breached" flags | Better exits | S | Step 4 |

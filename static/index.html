@@ -14,6 +14,8 @@
       <button data-tab="screener" class="active">Screener</button>
       <button data-tab="sectors">Sectors</button>
       <button data-tab="portfolio">Portfolio</button>
+      <button data-tab="options">Options</button>
+      <button data-tab="robinhood">Robinhood</button>
     </nav>
     <div class="status">
       <span id="updated">—</span>
@@ -52,7 +54,57 @@
       <div id="pfSummary" class="cards"></div>
       <div class="table-wrap"><table id="portfolio"></table></div>
     </section>
+    <section id="tab-options" class="tab">
+      <p class="hint">Graded from the options rows of your imported Robinhood activity CSV (Portfolio tab). P/L is net of fees.</p>
+      <div id="optSummary" class="cards"></div>
+      <div class="filters">
+        <label>Group by
+          <select id="optGroup">
+            <option value="strategy">Strategy</option><option value="dte_bucket">Days to expiry</option>
+            <option value="side">Bought vs sold</option><option value="type">Call vs put</option>
+            <option value="underlying">Underlying</option><option value="weekday">Weekday opened</option>
+            <option value="outcome">Outcome</option>
+          </select>
+        </label>
+      </div>
+      <div class="table-wrap"><table id="optGroups"></table></div>
+      <h3>Open contracts (from CSV)</h3>
+      <div class="table-wrap"><table id="optOpen"></table></div>
+      <h3>Round trips</h3>
+      <div class="table-wrap"><table id="optTrips"></table></div>
+    </section>
+
+    <section id="tab-robinhood" class="tab">
+      <div id="rhStatus" class="notice"></div>
+      <div id="rhBody" hidden>
+        <h3>Option positions</h3>
+        <div class="table-wrap"><table id="rhOptions"></table></div>
+        <h3>Stock positions</h3>
+        <div class="table-wrap"><table id="rhStocks"></table></div>
+        <h3>Option chain</h3>
+        <div class="filters">
+          <input id="chainSym" placeholder="Symbol, e.g. SPY" size="10">
+          <select id="chainExp"></select>
+          <select id="chainWidth">
+            <option value="5">±5 strikes</option><option value="10" selected>±10 strikes</option><option value="20">±20 strikes</option>
+          </select>
+          <button id="chainLoad">Load</button>
+          <span id="chainInfo" class="hint"></span>
+        </div>
+        <div class="table-wrap"><table id="chain"></table></div>
+      </div>
+    </section>
   </main>
+
+  <dialog id="signin">
+    <form method="dialog" id="signinForm">
+      <h2>Sign in</h2>
+      <p class="muted">Enter the app token. On the server, show it with<br><code>cat data/secrets/app_token</code></p>
+      <input id="tokenInput" type="password" autocomplete="current-password" placeholder="App token" required>
+      <p id="signinErr" class="down"></p>
+      <button type="submit">Sign in</button>
+    </form>
+  </dialog>
 
   <dialog id="detail">
     <div class="detail-head">

@@ -8,8 +8,8 @@ It's built to run as a program under
 [HTTP Server Manager](https://github.com/tallen5431/HTTP_Server), and also runs fine
 on its own.
 
-> For information only, not financial advice. The app never logs into Robinhood
-> and never places trades.
+> For information only, not financial advice. The app has no code that can place
+> trades or move money. Connecting Robinhood is optional and read-only by design.
 
 ## Run it under HTTP Server Manager
 
@@ -19,6 +19,10 @@ on its own.
 3. Click **Start**. The first start creates `.venv` and installs requirements (about a minute).
    It then downloads ~2 years of daily bars for all ~500 members in the background,
    which takes about 1–2 minutes. The table fills in when that finishes.
+4. Open the app and sign in with the **app token**. It is generated on first start; on
+   the server run `cat data/secrets/app_token` in the Stocks_Analyzer folder. Each
+   browser remembers it after the first sign-in. (Or set your own with the
+   `STOCKS_APP_TOKEN` environment variable in the program's `env`.)
 
 Optional `config.json` settings for the program:
 
@@ -47,6 +51,8 @@ STOCKS_DATA_PROVIDER=demo ./Start.sh         # synthetic offline data (no intern
 | **Screener** | Every S&P 500 member: price, 1D/1M/3M/YTD/1Y returns, 3-month return vs SPY, RSI(14), distance from 52-week high, 60-day volatility, and signal chips (above/below 200-day, golden/death cross, oversold/overbought, near 52w high). Sort on any column; filter by text, sector, signal or watchlist. |
 | **Sectors** | Median returns per GICS sector and the share of each sector's stocks trading above their 200-day average (a quick breadth gauge). Click a sector to filter the screener. |
 | **Portfolio** | Import a Robinhood CSV: holdings, cost basis, unrealized and realized P/L, dividends, position weights and sector concentration. ETFs and non-S&P names are priced too. |
+| **Options** | Grades your options trades from the Robinhood activity CSV: win rate, P/L, average win vs. loss, profit factor and largest loss, grouped by strategy, days to expiry, bought vs. sold, call vs. put, underlying, weekday or outcome. Lists every round trip and contracts still open. |
+| **Robinhood** | Optional live, read-only connection: stock and option positions with live P/L, IV and Greeks, plus an option chain viewer (bid/ask, spread %, IV, delta, theta, open interest, chance of profit, and the expected move). |
 | **Detail** (click any row) | Candlestick chart with SMA 50/200 and an RSI panel, key stats, and a watchlist toggle. |
 
 ### Getting your Robinhood data
@@ -63,6 +69,34 @@ AAPL,10,150
 VOO,3,400
 ```
 
+## Connecting Robinhood (optional, read-only)
+
+Robinhood has no official stock or options API, so this uses the unofficial
+`robin_stocks` library for the login handshake only.
+
+1. Open a terminal on the server (SSH is fine) and go to the program's folder, e.g.
+   `cd ~/HTTP_Server/projects/Stocks_Analyzer`.
+2. Run `.venv/bin/python -m app.rh_login`.
+3. Enter your Robinhood email and password, then **approve the login in the
+   Robinhood app** (or type the SMS/email code if asked). You have about 2 minutes.
+4. Open the app's **Robinhood** tab. No restart needed.
+
+Other commands: `--status` shows when the session expires, and `--logout` deletes
+it. The **Disconnect** button in the Robinhood tab also deletes it.
+
+What to know:
+- Your password is typed into the terminal and sent only to Robinhood. It is never
+  stored. The session token is saved in `data/secrets/robinhood.json`, readable only
+  by your user account, and is never sent to the browser.
+- **The token has full account access** (Robinhood offers no read-only kind). The
+  safety comes from the app: its Robinhood client can only send GET requests (plus
+  the token-renewal call), and a test fails if any order, cancel or transfer code
+  appears in the app.
+- Sessions last about a day. The app tries to renew automatically using the refresh
+  token; if that fails, run `app.rh_login` again.
+- This is unofficial: Robinhood can change its API or login at any time. Requests are
+  cached (30–60 seconds) to keep the volume low.
+
 ## Configuration (environment variables)
 
 | Variable | Default | Purpose |
@@ -73,14 +107,16 @@ VOO,3,400
 | `STOCKS_HISTORY_PERIOD` | `2y` | Daily history to keep per symbol |
 | `STOCKS_BENCHMARK` | `SPY` | Benchmark for relative strength |
 | `STOCKS_UNIVERSE_MAX_AGE_DAYS` | `7` | How often to re-download the S&P 500 list |
+| `STOCKS_APP_TOKEN` | generated | App sign-in token (otherwise read from or created in `data/secrets/app_token`) |
 
-## Privacy
+## Privacy and security
 
-The app has **no login of its own**. Your portfolio is stored in
-`data/portfolio.json` on the server, and anyone who can reach the port can see it.
-Keep the port on Tailscale or your LAN (the same advice as the manager's README),
-and don't port-forward it. Adding a token is on the roadmap
-([docs/PLAN.md](docs/PLAN.md)).
+- Every API call needs the app token. Repeated wrong tokens from one address are
+  blocked for 10 minutes.
+- The token travels as a header, so keep the app on Tailscale or your home network,
+  where traffic is private, and don't port-forward it.
+- Everything personal (portfolio, Robinhood session, app token) lives in `data/`,
+  which is git-ignored and survives manager updates.
 
 ## Development
 
@@ -99,6 +135,10 @@ app/prices.py       data providers (yfinance, demo) + SQLite price cache
 app/universe.py     S&P 500 constituents (Wikipedia, cached weekly)
 app/screener.py     background refresh -> data/snapshot.json, sector stats
 app/portfolio.py    Robinhood / simple CSV parsing + valuation
+app/options_history.py  options round trips + stats from the activity CSV
+app/auth.py         app token check + sign-in throttle
+app/robinhood.py    read-only Robinhood client (GET only, cached)
+app/rh_login.py     terminal login command (python -m app.rh_login)
 static/             single-page UI (plain JS, vendored Lightweight Charts)
 tests/              pytest suite
 ```

@@ -19,7 +19,7 @@ import re
 
 import pandas as pd
 
-from . import config
+from . import config, options_history
 
 
 def _money(s) -> float:
@@ -42,11 +42,13 @@ def _qty(s) -> float:
 
 def parse_robinhood_activity(df: pd.DataFrame) -> dict:
     df = df.rename(columns=lambda c: str(c).strip())
-    df = df[df["Trans Code"].notna() & df["Instrument"].notna()].copy()
-    df["_date"] = pd.to_datetime(df["Activity Date"], errors="coerce")
+    df = df[df["Trans Code"].notna()].copy()
+    df["_date"] = pd.to_datetime(df["Activity Date"], errors="coerce", format="mixed")
     df["_order"] = range(len(df))
     # Reports list newest first; replay oldest first, keeping same-day order reversed.
     df = df.sort_values(["_date", "_order"], ascending=[True, False])
+    options = options_history.match_trades(df)
+    df = df[df["Instrument"].notna()]
 
     positions: dict[str, dict] = {}
     dividends = 0.0
@@ -76,7 +78,8 @@ def parse_robinhood_activity(df: pd.DataFrame) -> dict:
         for s, p in sorted(positions.items()) if p["shares"] > 1e-6
     ]
     return {"source": "robinhood_activity", "holdings": holdings,
-            "dividends": round(dividends, 2), "realized_pl": round(realized, 2)}
+            "dividends": round(dividends, 2), "realized_pl": round(realized, 2),
+            "options": options}
 
 
 def parse_simple_holdings(df: pd.DataFrame) -> dict:

@@ -44,3 +44,10 @@ dialog::backdrop { background: rgba(0,0,0,.4); }
 .detail-head h2 { margin: 0; }
 #chart { height: 360px; } #rsiChart { height: 120px; margin-top: 8px; }
 footer { color: var(--muted); font-size: 12px; padding: 16px; text-align: center; }
+h3 { font-size: 14px; margin: 20px 0 8px; }
+.notice { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+.notice code, #signin code { background: var(--chip); padding: 1px 6px; border-radius: 4px; }
+#signin { width: min(420px, calc(100vw - 32px)); }
+#signin input { width: 100%; margin: 8px 0; }
+td.atm { background: var(--chip); font-weight: 600; }
+td.itm { background: color-mix(in srgb, var(--accent) 7%, transparent); }

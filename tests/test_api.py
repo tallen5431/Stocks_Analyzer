@@ -9,7 +9,9 @@ def client(tmp_path, monkeypatch):
     screener._snapshot = {"updated_at": None, "rows": []}
     screener.refresh()  # synchronous demo refresh so tests are deterministic
     from app.main import app
-    with TestClient(app) as c:
+    from app import auth
+    auth._failures.clear()
+    with TestClient(app, headers={"Authorization": "Bearer test-token"}) as c:
         yield c
 
 
@@ -52,3 +54,35 @@ def test_portfolio_import_and_valuation(client):
 
 def test_index_served(client):
     assert "Stocks Analyzer" in client.get("/").text
+
+
+def test_api_requires_token(client):
+    from app.main import app
+    with TestClient(app) as anon:
+        assert anon.get("/api/screener").status_code == 401
+        assert anon.get("/api/screener", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert anon.get("/").status_code == 200  # the page itself loads, then asks to sign in
+    assert client.get("/api/auth/check").json() == {"ok": True}
+
+
+def test_failed_sign_ins_are_throttled(client):
+    from app.main import app
+    with TestClient(app) as anon:
+        for _ in range(10):
+            anon.get("/api/screener", headers={"Authorization": "Bearer nope"})
+        assert anon.get("/api/screener", headers={"Authorization": "Bearer test-token"}).status_code == 429
+
+
+def test_options_history_endpoint(client):
+    from test_options_history import RH_OPTIONS_CSV
+    assert client.get("/api/options/history").json()["empty"]
+    client.post("/api/portfolio/import", content=RH_OPTIONS_CSV, headers={"Content-Type": "text/csv"})
+    h = client.get("/api/options/history").json()
+    assert h["overall"]["trades"] == 3
+    assert {g["group"] for g in h["by"]["side"]} == {"bought (long)", "sold (short)"}
+
+
+def test_robinhood_not_connected(client):
+    st = client.get("/api/robinhood/status").json()
+    assert st == {"connected": False, "reason": "not_logged_in"}
+    assert client.get("/api/robinhood/positions").status_code == 409
