@@ -788,7 +788,8 @@ async function loadJournal(sync = false) {
     jData = await api(`/api/journal${sync ? '?sync=1' : ''}`);
     const when = jData.synced_at ? new Date(jData.synced_at * 1000).toLocaleTimeString() : 'never';
     $('#jInfo').innerHTML = jData.connected
-      ? `${jData.fills} fills · last sync ${when}${jData.error ? ` · <span class="down">${fmt.esc(jData.error)}</span>` : ''}`
+      ? `${jData.fills} fills · last sync ${when}${jData.error ? ` · <span class="down">${fmt.esc(jData.error)}</span>` : ''}` +
+        ((jData.unmatched_closes || []).length ? ` · ${jData.unmatched_closes.length} closing fill(s) had no matching open (opened before your synced history), so they're left out` : '')
       : 'Robinhood is not connected: the timed journal needs it (see the Positions tab). The CSV grading below still works.';
     renderJournal();
   } catch (err) { $('#jInfo').textContent = err.message; }
@@ -852,7 +853,9 @@ function renderJTrades() {
     { key: 'open_time', label: 'Opened', f: (t) => timeShort(t.open_time) },
     { key: 'symbol', label: 'Trade', l: true, f: (t) => `<b>${fmt.esc(t.symbol)}</b> ${fmt.esc(t.strategy)}<br><span class="muted">${legsText(t)} · exp ${t.expiry.slice(5)}</span>` },
     { key: 'premium', sm: false, label: 'Premium', f: (t) => `${fmt.usd(t.premium)} <span class="muted">${t.direction}</span>` },
-    { key: 'pl', label: 'P/L', f: (t) => t.pl == null ? `<span class="muted">${t.status}</span>` : `${money(t.pl)}<br><span class="muted">${fmt.pct(t.pl_pct)}</span>` },
+    { key: 'pl', label: 'P/L', f: (t) => t.pl != null ? `${money(t.pl)}<br><span class="muted">${fmt.pct(t.pl_pct)}</span>`
+      : t.realized_pl != null ? `<span class="muted">${fmt.esc(t.status)}</span><br><span class="muted">realized ${fmt.usd(t.realized_pl)}</span>`
+      : `<span class="muted">${fmt.esc(t.status)}</span>` },
     { key: 'hold_minutes', sm: false, label: 'Held', f: (t) => holdFmt(t.hold_minutes) },
     { key: 'outcome', sm: false, label: 'Outcome', l: true },
     { key: 'conditions', sm: false, label: 'At entry', l: true, f: (t) => {
