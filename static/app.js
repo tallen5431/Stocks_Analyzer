@@ -360,6 +360,224 @@ function renderChain(c) {
       <td class="${r.strike === atm ? 'atm' : ''}">${fmt.num(r.strike)}</td>${side(r.put, c.spot && r.strike > c.spot).join('')}</tr>`).join('')}</tbody>`;
 }
 
+// ---- Odds & strategy ----
+let odds = null, oddsTargets = [], oddsChain = null, legs = [], oddsCharts = [];
+const pct0 = (v) => v == null ? '—' : (v * 100).toFixed(0) + '%';
+const pct1 = (v) => v == null ? '—' : (v * 100).toFixed(1) + '%';
+const chartOpts = () => {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  return { layout: { background: { color: 'transparent' }, textColor: dark ? '#9399a6' : '#6b6f7a' },
+    grid: { vertLines: { visible: false }, horzLines: { color: dark ? '#2a2e36' : '#e3e4e8' } }, autoSize: true };
+};
+
+async function oddsExpirations() {
+  const sym = $('#oddsSym').value.trim().toUpperCase(); if (!sym) return;
+  $('#oddsInfo').textContent = 'Loading expirations…';
+  try {
+    const d = await api(`/api/options/expirations/${encodeURIComponent(sym)}`);
+    $('#oddsExp').innerHTML = d.expirations.slice(0, 40).map((e) => `<option>${e}</option>`).join('');
+    // Default to the first expiry about a week or more out.
+    const wk = d.expirations.find((e) => (new Date(e) - new Date()) / 864e5 >= 6);
+    if (wk) $('#oddsExp').value = wk;
+    $('#oddsInfo').textContent = `Data: ${d.source}`;
+  } catch (err) { $('#oddsInfo').textContent = err.message; }
+}
+
+async function loadOdds() {
+  const sym = $('#oddsSym').value.trim().toUpperCase();
+  if (!$('#oddsExp').value) await oddsExpirations();
+  const exp = $('#oddsExp').value; if (!sym || !exp) return;
+  $('#oddsInfo').textContent = 'Loading…';
+  try {
+    const q = oddsTargets.length ? `&targets=${oddsTargets.join(',')}` : '';
+    [odds, oddsChain] = await Promise.all([
+      api(`/api/odds/${encodeURIComponent(sym)}?expiration=${exp}${q}`),
+      api(`/api/options/chain/${encodeURIComponent(sym)}?expiration=${exp}`)]);
+    $('#oddsInfo').textContent = `Data: ${odds.source}`;
+    $('#oddsBody').hidden = false;
+    renderOdds();
+    renderLegs();
+    loadIvHistory(sym);
+  } catch (err) { $('#oddsInfo').textContent = err.message; }
+}
+
+function renderOdds() {
+  const o = odds, em = o.expected_move, r = o.range, rk = o.iv_rank, rec = o.expected_move_record;
+  const rank = rk.rank == null ? `collecting (${rk.days}/20 days)` : `${pct0(rk.rank)} <span class="muted">(pctile ${pct0(rk.percentile)})</span>`;
+  $('#oddsCards').innerHTML = card(`${fmt.esc(o.symbol)} price`, fmt.usd(o.spot)) +
+    card('Days to expiry', `${o.dte} <span class="muted">(${o.trading_days} sessions)</span>`) +
+    card('Implied vol (ATM)', pct1(o.iv)) + card('Realized vol (20d)', pct1(o.rv20)) +
+    card('IV rank (1y)', rank) +
+    card('Expected move', `±${fmt.usd(em.dollars)} <span class="muted">(±${pct1(em.pct)})</span>`) +
+    card('Expected range', `${fmt.num(r.low)}–${fmt.num(r.high)}`) +
+    card('Finishes inside range', `${pct0(r.implied)} market · ${pct0(r.historical && r.historical.at_expiry)} history`) +
+    card('Never leaves range', `${pct0(r.historical && r.historical.whole_time)} <span class="muted">history</span>`) +
+    card('Expected move held', rec.samples ? `${pct0(rec.inside_rate)} <span class="muted">of ${rec.samples}</span>` : '<span class="muted">needs logged history</span>');
+  $('#oddsBasis').textContent = `history: ${o.history_windows} windows of ${o.trading_days} sessions over ${o.history_years ?? 0} years · IV from ${o.iv_source}`;
+  const hp = (h, k) => h && h[k] != null ? pct0(h[k]) : '—';
+  $('#oddsTable').innerHTML = `<thead><tr><th class="l">Level</th><th>Price</th><th>Move</th>
+      <th>Finish above<br><span class="muted">market · history</span></th>
+      <th>Finish below<br><span class="muted">market · history</span></th>
+      <th>Touch before expiry<br><span class="muted">market · history</span></th></tr></thead><tbody>` +
+    o.odds.map((x) => `<tr><td class="l">${fmt.esc(x.label)}</td><td>${fmt.num(x.target)}</td><td>${fmt.pct(x.distance)}</td>
+      <td>${pct0(x.implied.above)} · ${hp(x.historical, 'above')}</td>
+      <td>${pct0(x.implied.below)} · ${hp(x.historical, 'below')}</td>
+      <td>${pct0(x.implied.touch)} · ${hp(x.historical, 'touch')}</td></tr>`).join('') + '</tbody>';
+  drawCone();
+}
+
+function drawCone() {
+  oddsCharts.forEach((c) => c.remove()); oddsCharts = [];
+  if (!window.LightweightCharts) return;
+  const ch = LightweightCharts.createChart($('#coneChart'), chartOpts());
+  ch.addLineSeries({ color: '#2f6fed', lineWidth: 2, title: odds.symbol }).setData(odds.recent);
+  const band = (key, style, color) => ch.addLineSeries({ color, lineWidth: 1, lineStyle: style, lastValueVisible: true, priceLineVisible: false })
+    .setData(odds.cone.map((p) => ({ time: p.time, value: p[key] })));
+  band('up1', 2, '#e0a800'); band('dn1', 2, '#e0a800'); band('up2', 3, '#c7372f'); band('dn2', 3, '#c7372f');
+  ch.timeScale().fitContent();
+  oddsCharts.push(ch);
+}
+
+$('#oddsSym').addEventListener('change', () => { $('#oddsExp').innerHTML = ''; oddsTargets = []; legs = []; oddsExpirations(); });
+$('#oddsLoad').onclick = loadOdds;
+$('#oddsExp').onchange = () => { legs = []; loadOdds(); };
+$('#oddsAddTarget').onclick = () => {
+  const v = parseFloat($('#oddsTarget').value);
+  if (v > 0) { oddsTargets = [...oddsTargets, v].slice(-5); $('#oddsTarget').value = ''; loadOdds(); }
+};
+
+// Strategy legs editor
+function renderLegs() {
+  const strikes = oddsChain ? oddsChain.rows.map((r) => r.strike) : [];
+  const quote = (l) => {
+    const row = oddsChain && oddsChain.rows.find((r) => r.strike === Number(l.strike));
+    return row && row[l.type] ? row[l.type] : null;
+  };
+  if (!legs.length) { $('#stLegs').innerHTML = '<tbody><tr><td class="muted l">Pick a template or add legs.</td></tr></tbody>'; return; }
+  $('#stLegs').innerHTML = `<thead><tr><th class="l">Side</th><th class="l">Type</th><th>Strike</th><th>Qty</th><th>Bid / ask</th><th>Mark</th><th>IV</th><th>Delta</th><th></th></tr></thead><tbody>` +
+    legs.map((l, i) => {
+      const q = quote(l) || {};
+      return `<tr>
+        <td class="l"><select data-i="${i}" data-k="side"><option ${l.side === 'buy' ? 'selected' : ''}>buy</option><option ${l.side === 'sell' ? 'selected' : ''}>sell</option></select></td>
+        <td class="l"><select data-i="${i}" data-k="type"><option ${l.type === 'call' ? 'selected' : ''}>call</option><option ${l.type === 'put' ? 'selected' : ''}>put</option></select></td>
+        <td><select data-i="${i}" data-k="strike">${strikes.map((k) => `<option ${k === Number(l.strike) ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
+        <td><input data-i="${i}" data-k="qty" type="number" min="1" max="100" value="${l.qty}" style="width:4em"></td>
+        <td>${fmt.num(q.bid)} / ${fmt.num(q.ask)}</td><td>${fmt.num(q.mark)}</td><td>${pct0(q.implied_volatility)}</td><td>${q.delta == null ? '—' : q.delta.toFixed(2)}</td>
+        <td><button class="ghost" data-del="${i}">✕</button></td></tr>`;
+    }).join('') + '</tbody>';
+  $('#stLegs').querySelectorAll('select, input').forEach((el) => el.onchange = () => {
+    const l = legs[el.dataset.i];
+    l[el.dataset.k] = el.dataset.k === 'qty' ? Math.max(1, parseInt(el.value, 10) || 1) : el.dataset.k === 'strike' ? Number(el.value) : el.value;
+    renderLegs();
+  });
+  $('#stLegs').querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { legs.splice(b.dataset.del, 1); renderLegs(); });
+}
+$('#stAddLeg').onclick = () => {
+  if (!oddsChain || legs.length >= 4) return;
+  const atm = oddsChain.rows.reduce((a, r) => Math.abs(r.strike - oddsChain.spot) < Math.abs(a.strike - oddsChain.spot) ? r : a);
+  legs.push({ side: 'buy', type: 'call', strike: atm.strike, qty: 1 }); renderLegs();
+};
+$('#stTemplate').onchange = () => { if ($('#stTemplate').value) analyzeStrategy($('#stTemplate').value); };
+$('#stAnalyze').onclick = () => analyzeStrategy(null);
+
+async function analyzeStrategy(template) {
+  if (!odds) return;
+  const body = { symbol: odds.symbol, expiration: odds.expiration,
+    take_profit: (parseFloat($('#stTp').value) || 0) / 100, stop_loss: parseFloat($('#stSl').value) || 0 };
+  if (template) body.template = template; else body.legs = legs;
+  if (!template && !legs.length) return;
+  try {
+    const r = await api('/api/strategy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    legs = r.legs.map((l) => ({ side: l.side, type: l.type, strike: l.strike, qty: l.qty }));
+    $('#stTemplate').value = '';
+    renderLegs(); renderStrategy(r);
+  } catch (err) { alert(err.message); }
+}
+
+function renderStrategy(r) {
+  $('#stResult').hidden = false;
+  const lim = (v) => v == null ? 'unlimited' : fmt.usd(v);
+  const g = r.greeks;
+  $('#stCards').innerHTML = card(r.kind === 'credit' ? 'Credit received' : 'Debit paid', fmt.usd(Math.abs(r.net_premium))) +
+    card('Max profit', lim(r.max_profit)) + card('Max loss', r.max_loss == null ? '<span class="down">unlimited</span>' : money(r.max_loss)) +
+    card('Breakeven' + (r.breakevens.length > 1 ? 's' : ''), r.breakevens.map((b) => fmt.num(b)).join(' / ') || '—') +
+    card('Delta (shares)', g.delta == null ? '—' : g.delta.toFixed(0)) +
+    card('Theta per day', g.theta == null ? '—' : money(g.theta)) +
+    card('Vega per IV point', g.vega == null ? '—' : money(g.vega));
+  const o = r.outcomes, rules = r.rules;
+  const row = (label, x) => x ? `<tr><td class="l">${label}</td><td>${pct0(x.chance_of_profit)}</td><td>${money(x.expected_pl)}</td>
+    <td>${x.avg_win == null ? '—' : money(x.avg_win)}</td><td>${x.avg_loss == null ? '—' : money(x.avg_loss)}</td>
+    <td>${x.p5 == null ? '—' : `${fmt.usd(x.p5)} to ${fmt.usd(x.p95)}`}</td><td>${x.days == null ? '—' : x.days}</td></tr>` : '';
+  const wr = rules.with_rules;
+  const ruleLabel = [rules.take_profit ? `take profit at ${pct0(rules.take_profit)}` : '', rules.stop_loss ? `stop at ${rules.stop_loss}× premium` : ''].filter(Boolean).join(', ');
+  $('#stOutcomes').innerHTML = `<thead><tr><th class="l">Scenario</th><th>Chance of profit</th><th>Average P/L</th><th>Avg win</th><th>Avg loss</th><th>Middle 90% of outcomes</th><th>Avg days held</th></tr></thead><tbody>` +
+    row('Hold to expiry · option market odds', { ...o.implied, days: r.dte }) +
+    row(`Hold to expiry · history (${o.historical ? o.historical.windows : 0} windows)`, o.historical ? { ...o.historical, days: r.dte } : null) +
+    (ruleLabel ? row(`With exits (${ruleLabel}) · simulated`, { ...wr, days: wr.avg_days_held.toFixed(1) }) : '') + '</tbody>';
+  $('#stNote').innerHTML = `Average P/L is the expected value: what this trade makes per try on average, if the odds are right. ` +
+    `It's the number that matters over many trades; a high chance of profit with a negative average still loses money. ` +
+    (wr.took_profit != null ? `With exits: took profit ${pct0(wr.took_profit)} of the time` : '') +
+    (wr.stopped_out != null ? `, stopped out ${pct0(wr.stopped_out)}.` : '.') +
+    ` Prices use each leg's mark (mid); real fills are usually worse.`;
+  drawPL(r);
+}
+
+function drawPL(r) {
+  const W = 900, H = 280, P = { l: 70, r: 16, t: 14, b: 30 };
+  const xs = r.curve.price, ys1 = r.curve.at_expiry, ys2 = r.curve.halfway;
+  const ymin = Math.min(...ys1, ...ys2, 0), ymax = Math.max(...ys1, ...ys2, 0);
+  const pad = (ymax - ymin) * 0.08 || 1;
+  const X = (v) => P.l + (v - xs[0]) / (xs[xs.length - 1] - xs[0]) * (W - P.l - P.r);
+  const Y = (v) => P.t + (ymax + pad - v) / (ymax - ymin + 2 * pad) * (H - P.t - P.b);
+  const path = (ys) => ys.map((y, i) => `${i ? 'L' : 'M'}${X(xs[i]).toFixed(1)},${Y(y).toFixed(1)}`).join('');
+  const em = odds.expected_move;
+  const ticks = 5, yt = [...Array(ticks + 1)].map((_, i) => ymin + (ymax - ymin) * i / ticks);
+  const xt = [...Array(6)].map((_, i) => xs[0] + (xs[xs.length - 1] - xs[0]) * i / 5);
+  const up = getComputedStyle(document.documentElement).getPropertyValue('--up');
+  const down = getComputedStyle(document.documentElement).getPropertyValue('--down');
+  $('#plChart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <defs><clipPath id="above"><rect x="0" y="0" width="${W}" height="${Y(0)}"/></clipPath>
+      <clipPath id="below"><rect x="0" y="${Y(0)}" width="${W}" height="${H}"/></clipPath></defs>
+    <rect x="${X(Math.max(em.low, xs[0]))}" y="${P.t}" width="${Math.max(0, X(Math.min(em.high, xs[xs.length - 1])) - X(Math.max(em.low, xs[0])))}" height="${H - P.t - P.b}" fill="currentColor" opacity="0.05"/>
+    ${yt.map((v) => `<line class="axis" x1="${P.l}" x2="${W - P.r}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${P.l - 6}" y="${Y(v) + 4}" text-anchor="end">${fmt.usd(v)}</text>`).join('')}
+    ${xt.map((v) => `<text x="${X(v)}" y="${H - 10}" text-anchor="middle">${v.toFixed(0)}</text>`).join('')}
+    <line x1="${P.l}" x2="${W - P.r}" y1="${Y(0)}" y2="${Y(0)}" stroke="currentColor" opacity="0.4"/>
+    <line x1="${X(r.spot)}" x2="${X(r.spot)}" y1="${P.t}" y2="${H - P.b}" stroke="#2f6fed" stroke-dasharray="3 3"/>
+    <path d="${path(ys2)}" fill="none" stroke="#8b5cf6" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <path d="${path(ys1)}" fill="none" stroke="${up}" stroke-width="2.5" clip-path="url(#above)"/>
+    <path d="${path(ys1)}" fill="none" stroke="${down}" stroke-width="2.5" clip-path="url(#below)"/>
+  </svg>
+  <div class="hint">P/L at expiry (solid) and halfway to expiry (dashed purple), by price at that time. Blue line: today's price. Shaded: expected range.</div>`;
+}
+
+async function loadIvHistory(sym) {
+  const d = await api(`/api/iv/${encodeURIComponent(sym)}`);
+  const rows = d.rows;
+  $('#ivNote').textContent = rows.length ? `${rows.length} day${rows.length > 1 ? 's' : ''} logged` : 'nothing logged yet for this symbol; it is added automatically if it is on your watchlist or in your holdings';
+  const el = $('#ivChart');
+  if (el._chart) { el._chart.remove(); el._chart = null; }
+  if (!rows.length || !window.LightweightCharts) { el.style.height = '0'; return; }
+  el.style.height = '200px';
+  const ch = LightweightCharts.createChart(el, chartOpts());
+  const line = (key, color, title) => ch.addLineSeries({ color, lineWidth: 2, title, priceFormat: { type: 'percent' } })
+    .setData(rows.filter((r) => r[key] != null).map((r) => ({ time: r.date, value: +(r[key] * 100).toFixed(2) })));
+  line('iv30', '#2f6fed', '30-day IV'); line('rv20', '#e0a800', '20-day realized'); line('front_iv', '#8b5cf6', 'front IV');
+  ch.timeScale().fitContent();
+  el._chart = ch;
+}
+
+async function loadIvLogStatus() {
+  const s = await api('/api/ivlog');
+  $('#ivLogStatus').innerHTML = `<b>Automatic IV log</b> ${s.enabled ? '' : '<span class="down">(off: STOCKS_IV_LOGGER=0)</span>'}<br>
+    Saves IV, expected move, skew and realized volatility once a trading day at 3:45pm ET, using ${fmt.esc(s.source)}.
+    Tracking ${s.symbols.length} symbols: ${s.symbols.map(fmt.esc).join(', ')}.<br>
+    Last snapshot: ${s.last_run ? `${fmt.esc(s.last_run)} (${s.last_count} symbols)` : 'none since the app started'}${s.next_run ? ` · next: ${fmt.esc(s.next_run)}` : ''}
+    ${s.errors && s.errors.length ? `<br><span class="down">${s.errors.slice(-3).map(fmt.esc).join('<br>')}</span>` : ''}
+    <br><button id="ivLogNow" class="ghost" ${s.running ? 'disabled' : ''}>${s.running ? 'Logging…' : 'Log now'}</button>
+    <span class="hint">A manual snapshot is replaced by the 3:45pm one, so the history stays consistent.</span>`;
+  $('#ivLogNow').onclick = async () => { await api('/api/ivlog/run', { method: 'POST' }); setTimeout(loadIvLogStatus, 1500); };
+}
+
 // ---- Tabs & boot ----
 function switchTab(name) {
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
@@ -367,6 +585,7 @@ function switchTab(name) {
   if (name === 'sectors') loadSectors();
   if (name === 'portfolio') loadPortfolio();
   if (name === 'options') loadOptions();
+  if (name === 'odds') { loadIvLogStatus(); if (!odds) oddsExpirations(); }
   if (name === 'robinhood') loadRobinhood();
 }
 document.querySelectorAll('nav button').forEach((b) => b.onclick = () => switchTab(b.dataset.tab));

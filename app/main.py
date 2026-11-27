@@ -12,7 +12,11 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, config, indicators, options_history, portfolio, prices, robinhood, screener, universe
+import math
+import threading
+
+from . import (auth, config, indicators, iv_logger, options_data, options_history, portfolio, prices,
+               probability as pr, robinhood, screener, strategy, universe)
 
 STATIC_DIR = config.BASE_DIR / "static"
 cache: prices.PriceCache | None = None
@@ -26,6 +30,7 @@ async def lifespan(_app: FastAPI):
     cache = prices.PriceCache()
     if not screener.load_snapshot()["rows"]:
         screener.start_refresh()  # first run: build the snapshot in the background
+    iv_logger.start_scheduler()   # daily IV log at 3:45pm ET
     yield
 
 
@@ -234,6 +239,150 @@ def delete_portfolio():
     if p.exists():
         p.unlink()
     return {"deleted": True}
+
+
+# --- Options analysis: odds, strategies, IV history ------------------------------
+
+CHAIN_WIDTH = 30  # strikes each side: enough for 10-delta wings on most names
+
+
+def _sym(symbol: str) -> str:
+    symbol = symbol.strip().upper()
+    if not robinhood.SYMBOL_RE.match(symbol):
+        raise HTTPException(400, "Invalid symbol")
+    return symbol
+
+
+def _chain(symbol: str, expiration: str) -> dict:
+    c = _rh(lambda: options_data.chain(symbol, expiration, CHAIN_WIDTH))
+    if not c.get("rows") or not c.get("spot"):
+        raise HTTPException(404, "No option quotes for that expiration")
+    return c
+
+
+@app.get("/api/options/expirations/{symbol}")
+def opt_expirations(symbol: str):
+    symbol = _sym(symbol)
+    return {"symbol": symbol, "source": options_data.source(),
+            "expirations": _rh(lambda: options_data.expirations(symbol))}
+
+
+@app.get("/api/options/chain/{symbol}")
+def opt_chain(symbol: str, expiration: str):
+    return _chain(_sym(symbol), expiration)
+
+
+def _parse_targets(targets: str | None) -> list[float]:
+    out = []
+    for t in (targets or "").split(","):
+        try:
+            v = float(t)
+        except ValueError:
+            continue
+        if v > 0:
+            out.append(v)
+    return out[:10]
+
+
+@app.get("/api/odds/{symbol}")
+def get_odds(symbol: str, expiration: str, targets: str | None = None):
+    symbol = _sym(symbol)
+    c = _chain(symbol, expiration)
+    spot, T = c["spot"], pr.years_to_expiry(expiration)
+    long_bars = prices.get_long_history(symbol)
+    rv20 = pr.realized_vol(long_bars["Close"], 20) if long_bars is not None else None
+    iv = options_data.atm_iv(c)
+    iv_source = "option chain (at-the-money IV)"
+    if not iv:
+        iv, iv_source = rv20 or 0.25, "20-day realized volatility (no usable IV in the chain)"
+    sd = iv * math.sqrt(T)
+    em = c.get("expected_move") or {"dollars": spot * sd, "pct": sd,
+                                    "low": spot - spot * sd, "high": spot + spot * sd}
+    n = max(1, pr.trading_days_to(expiration))
+    win = pr.historical_windows(long_bars, n) if long_bars is not None else {"count": 0}
+
+    preset = [("expected move low", em["low"]), ("expected move high", em["high"]),
+              ("-2 sd", spot * math.exp(-2 * sd)), ("+2 sd", spot * math.exp(2 * sd))]
+    custom = [("your target", t) for t in _parse_targets(targets)]
+    labels = preset + custom
+    imp = pr.implied_odds(spot, [t for _, t in labels], iv, T)
+    hist = pr.historical_odds(spot, [t for _, t in labels], win)
+    rows = [{"label": lab, "target": t, "distance": t / spot - 1, "implied": i, "historical": h}
+            for (lab, t), i, h in zip(labels, imp, hist)]
+
+    log = iv_logger.history(symbol)
+    current_iv30 = log[-1]["iv30"] if log else None
+    return {
+        "symbol": symbol, "expiration": expiration, "dte": c.get("dte"), "trading_days": n,
+        "spot": spot, "source": c.get("source"), "iv": iv, "iv_source": iv_source, "rv20": rv20,
+        "expected_move": em,
+        "range": {"low": em["low"], "high": em["high"],
+                  "implied": pr.implied_range(spot, em["low"], em["high"], iv, T),
+                  "historical": pr.historical_range(spot, em["low"], em["high"], win)},
+        "odds": rows,
+        "history_years": win.get("years"), "history_windows": win.get("count", 0),
+        "cone": pr.cone(spot, iv, expiration),
+        "recent": [{"time": d.strftime("%Y-%m-%d"), "value": round(float(v), 4)}
+                   for d, v in long_bars["Close"].tail(130).items()] if long_bars is not None else [],
+        "iv_rank": iv_logger.iv_rank(log, current_iv30),
+        "expected_move_record": iv_logger.expected_move_record(
+            log, long_bars["Close"] if long_bars is not None else None),
+    }
+
+
+@app.post("/api/strategy")
+def post_strategy(body: dict = Body(...)):
+    symbol = _sym(str(body.get("symbol", "")))
+    expiration = str(body.get("expiration", ""))
+    c = _chain(symbol, expiration)
+    try:
+        legs = (strategy.build_template(body["template"], c) if body.get("template")
+                else body.get("legs") or [])
+        win = None
+        bars = prices.get_long_history(symbol)
+        if bars is not None:
+            win = pr.historical_windows(bars, max(1, pr.trading_days_to(expiration)))
+
+        def num(key, default, lo, hi):
+            v = body.get(key, default)
+            if v in (None, "", 0, "0"):
+                return None
+            v = float(v)
+            if not lo <= v <= hi:
+                raise ValueError(f"{key} must be between {lo} and {hi}")
+            return v
+
+        return strategy.analyze(legs, c, win, take_profit=num("take_profit", 0.5, 0.05, 1.0),
+                                stop_loss=num("stop_loss", 2.0, 0.1, 10.0))
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/iv/{symbol}")
+def get_iv_history(symbol: str):
+    symbol = _sym(symbol)
+    rows = iv_logger.history(symbol)
+    bars = prices.get_long_history(symbol) if rows else None
+    return {"symbol": symbol, "rows": rows,
+            "iv_rank": iv_logger.iv_rank(rows, rows[-1]["iv30"] if rows else None),
+            "expected_move_record": iv_logger.expected_move_record(
+                rows, bars["Close"] if bars is not None else None)}
+
+
+@app.get("/api/ivlog")
+def get_ivlog():
+    from datetime import datetime
+    return {**iv_logger.state, "enabled": iv_logger.ENABLED, "source": options_data.source(),
+            "next_run": iv_logger.next_run_label(datetime.now(pr.ET)) if iv_logger.ENABLED else None,
+            "symbols": iv_logger.tracked_symbols(), "max_symbols": iv_logger.MAX_SYMBOLS}
+
+
+@app.post("/api/ivlog/run")
+def post_ivlog_run():
+    if iv_logger.state["running"]:
+        return {"started": False, "reason": "already running"}
+    threading.Thread(target=iv_logger.run, kwargs={"force": True}, daemon=True).start()
+    return {"started": True}
 
 
 # --- UI -------------------------------------------------------------------------

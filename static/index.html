@@ -14,6 +14,7 @@
       <button data-tab="screener" class="active">Screener</button>
       <button data-tab="sectors">Sectors</button>
       <button data-tab="portfolio">Portfolio</button>
+      <button data-tab="odds">Odds</button>
       <button data-tab="options">Options</button>
       <button data-tab="robinhood">Robinhood</button>
     </nav>
@@ -54,6 +55,61 @@
       <div id="pfSummary" class="cards"></div>
       <div class="table-wrap"><table id="portfolio"></table></div>
     </section>
+    <section id="tab-odds" class="tab">
+      <div class="filters">
+        <input id="oddsSym" placeholder="Symbol, e.g. SPY" size="10" value="SPY">
+        <select id="oddsExp"></select>
+        <button id="oddsLoad">Load</button>
+        <span id="oddsInfo" class="hint"></span>
+      </div>
+      <div id="oddsBody" hidden>
+        <div id="oddsCards" class="cards"></div>
+        <p class="hint">Shaded lines: where the price lands 68% (dashed) and 95% (dotted) of the time by expiry, according to implied volatility.</p>
+        <div id="coneChart"></div>
+
+        <h3>Odds by expiry <span class="hint" id="oddsBasis"></span></h3>
+        <div class="filters">
+          <input id="oddsTarget" type="number" step="any" placeholder="Add a target price" size="14">
+          <button id="oddsAddTarget" class="ghost">Add</button>
+        </div>
+        <div class="table-wrap"><table id="oddsTable"></table></div>
+        <p class="hint">"Option market" = odds implied by option prices (no drift). "History" = how often the stock actually did this over every past window of the same length.
+          They disagreeing is the interesting part: when the market's odds of a move are well above history's, options are pricing more risk than usual.</p>
+
+        <h3>Strategy builder</h3>
+        <div class="filters">
+          <select id="stTemplate">
+            <option value="">Pick a template…</option>
+            <option value="short_put">Short put (~20 delta)</option>
+            <option value="bull_put_spread">Bull put spread</option>
+            <option value="bear_call_spread">Bear call spread</option>
+            <option value="iron_condor">Iron condor</option>
+            <option value="short_strangle">Short strangle</option>
+            <option value="long_call">Long call (ATM)</option>
+            <option value="long_put">Long put (ATM)</option>
+            <option value="bull_call_spread">Bull call spread</option>
+            <option value="bear_put_spread">Bear put spread</option>
+            <option value="long_straddle">Long straddle</option>
+          </select>
+          <button id="stAddLeg" class="ghost">+ Leg</button>
+          <label>Take profit at <input id="stTp" type="number" value="50" min="0" max="100" style="width:4em">% of max</label>
+          <label>Stop at <input id="stSl" type="number" value="2" min="0" max="10" step="0.5" style="width:4em">× premium</label>
+          <button id="stAnalyze">Analyze</button>
+        </div>
+        <div class="table-wrap"><table id="stLegs"></table></div>
+        <div id="stResult" hidden>
+          <div id="stCards" class="cards"></div>
+          <div id="plChart"></div>
+          <div class="table-wrap"><table id="stOutcomes"></table></div>
+          <p class="hint" id="stNote"></p>
+        </div>
+
+        <h3>IV history <span class="hint" id="ivNote"></span></h3>
+        <div id="ivChart"></div>
+      </div>
+      <div class="notice" id="ivLogStatus"></div>
+    </section>
+
     <section id="tab-options" class="tab">
       <p class="hint">Graded from the options rows of your imported Robinhood activity CSV (Portfolio tab). P/L is net of fees.</p>
       <div id="optSummary" class="cards"></div>

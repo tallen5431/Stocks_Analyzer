@@ -86,3 +86,41 @@ def test_robinhood_not_connected(client):
     st = client.get("/api/robinhood/status").json()
     assert st == {"connected": False, "reason": "not_logged_in"}
     assert client.get("/api/robinhood/positions").status_code == 409
+
+
+def _exp(client, min_days=6):
+    from datetime import date
+    exps = client.get("/api/options/expirations/SPY").json()["expirations"]
+    return next(e for e in exps if (date.fromisoformat(e) - date.today()).days >= min_days)
+
+
+def test_odds_endpoint(client):
+    exp = _exp(client)
+    o = client.get(f"/api/odds/SPY?expiration={exp}&targets=1,abc,99999").json()
+    assert o["iv"] > 0 and o["history_windows"] > 1000 and o["cone"] and o["recent"]
+    labels = [r["label"] for r in o["odds"]]
+    assert labels.count("your target") == 2           # "abc" ignored
+    assert 0 < o["range"]["implied"] < 1
+    assert o["recent"][-1]["value"] == pytest.approx(o["spot"], rel=0.05)  # same price series
+    assert client.get("/api/odds/SPY?expiration=1999-01-01").status_code in (400, 404, 502)
+
+
+def test_strategy_endpoint(client):
+    exp = _exp(client)
+    r = client.post("/api/strategy", json={"symbol": "SPY", "expiration": exp, "template": "bull_put_spread"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["kind"] == "credit" and "historical" in d["outcomes"] and len(d["legs"]) == 2
+    bad = client.post("/api/strategy", json={"symbol": "SPY", "expiration": exp,
+                                             "legs": [{"side": "buy", "type": "call", "strike": 0.5, "qty": 1}]})
+    assert bad.status_code == 400
+    assert client.post("/api/strategy", json={"symbol": "SPY", "expiration": exp, "template": "x"}).status_code == 400
+
+
+def test_ivlog_endpoints(client):
+    s = client.get("/api/ivlog").json()
+    assert s["symbols"][:3] == ["SPY", "QQQ", "IWM"]
+    from app import iv_logger
+    iv_logger.run(force=True)
+    h = client.get("/api/iv/SPY").json()
+    assert len(h["rows"]) == 1 and h["iv_rank"]["rank"] is None

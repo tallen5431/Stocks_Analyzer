@@ -46,17 +46,23 @@ class DemoProvider:
     """Deterministic synthetic random walks — works offline, used by tests."""
 
     def history(self, symbols: list[str], period: str) -> dict[str, pd.DataFrame]:
-        years = {"1y": 1, "2y": 2, "5y": 5}.get(period, 2)
-        idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=252 * years)
+        years = {"5d": 1, "1y": 1, "2y": 2, "5y": 5, "10y": 10}.get(period, 2)
+        # Always simulate 10 years and keep the tail, so every period of a symbol
+        # is the same price path (2y is the last 2 years of the 10y series).
+        full = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=252 * 10)
         out = {}
         for sym in symbols:
             rng = np.random.default_rng(zlib.crc32(sym.encode()))
             drift, vol = rng.uniform(-0.0002, 0.0012), rng.uniform(0.010, 0.025)
-            close = rng.uniform(40, 400) * np.exp(np.cumsum(rng.normal(drift, vol, len(idx))))
-            open_ = close * (1 + rng.normal(0, vol / 3, len(idx)))
-            high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, vol / 2, len(idx))))
-            low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, vol / 2, len(idx))))
-            volume = rng.integers(1_000_000, 50_000_000, len(idx)).astype(float)
+            n = len(full)
+            close = rng.uniform(40, 400) * np.exp(np.cumsum(rng.normal(drift, vol, n)))
+            open_ = close * (1 + rng.normal(0, vol / 3, n))
+            high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, vol / 2, n)))
+            low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, vol / 2, n)))
+            volume = rng.integers(1_000_000, 50_000_000, n).astype(float)
+            keep = slice(n - 252 * years, n)
+            idx = full[keep]
+            open_, high, low, close, volume = open_[keep], high[keep], low[keep], close[keep], volume[keep]
             out[sym] = pd.DataFrame({"Open": open_, "High": high, "Low": low,
                                      "Close": close, "Volume": volume}, index=idx)
         return out
@@ -106,5 +112,27 @@ def get_history(symbol: str, cache: PriceCache, provider=None) -> pd.DataFrame |
         fetched = (provider or get_provider()).history([symbol], config.HISTORY_PERIOD)
         if symbol in fetched:
             cache.put({symbol: fetched[symbol]})
+            df = fetched[symbol]
+    return df
+
+
+LONG_PERIOD = "10y"
+_long_cache: PriceCache | None = None
+
+
+def get_long_history(symbol: str, provider=None) -> pd.DataFrame | None:
+    """~10 years of daily bars for historical odds (cached; refreshed when stale)."""
+    global _long_cache
+    if _long_cache is None:
+        _long_cache = PriceCache(config.ensure_data_dir() / "prices_long.sqlite")
+    df = _long_cache.get(symbol)
+    stale = df is None or (pd.Timestamp.today().normalize() - df.index[-1]).days > 3
+    if stale:
+        try:
+            fetched = (provider or get_provider()).history([symbol], LONG_PERIOD)
+        except Exception:
+            fetched = {}
+        if symbol in fetched:
+            _long_cache.put({symbol: fetched[symbol]})
             df = fetched[symbol]
     return df

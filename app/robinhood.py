@@ -237,8 +237,10 @@ class Client:
             return {"chain_id": chain_id, "expirations": sorted(chain.get("expiration_dates", []))}
         return self._cached(f"exp:{symbol}", 3600, fetch)
 
-    def chain(self, symbol: str, expiration: str, strikes_each_side: int = 10) -> dict:
-        """Calls and puts for one expiry, limited to strikes near the current price."""
+    def chain(self, symbol: str, expiration: str, strikes_each_side: int = 10,
+              pick: list[float] | None = None) -> dict:
+        """Calls and puts for one expiry, limited to strikes near the current price,
+        or (with `pick`) to the strikes nearest each given price."""
         symbol = _check_symbol(symbol)
         meta = self.expirations(symbol)
         if expiration not in meta["expirations"]:
@@ -252,7 +254,9 @@ class Client:
                                   {"chain_id": meta["chain_id"], "expiration_dates": expiration,
                                    "state": "active"})
             strikes = sorted({_f(i["strike_price"]) for i in insts})
-            if spot:
+            if pick and strikes:
+                keep = {min(strikes, key=lambda k: abs(k - p)) for p in pick}
+            elif spot:
                 nearest = min(range(len(strikes)), key=lambda k: abs(strikes[k] - spot)) if strikes else 0
                 keep = set(strikes[max(0, nearest - strikes_each_side): nearest + strikes_each_side + 1])
             else:
@@ -275,7 +279,8 @@ class Client:
             table = [rows[k] for k in sorted(rows)]
             return {"symbol": symbol, "expiration": expiration, "dte": _dte(expiration),
                     "spot": spot, "expected_move": expected_move(table, spot), "rows": table}
-        return self._cached(f"chain:{symbol}:{expiration}:{strikes_each_side}", CHAIN_TTL, fetch)
+        key = f"chain:{symbol}:{expiration}:{strikes_each_side}:{','.join(f'{p:.2f}' for p in pick or [])}"
+        return self._cached(key, CHAIN_TTL, fetch)
 
 
 # ---- helpers ---------------------------------------------------------------------

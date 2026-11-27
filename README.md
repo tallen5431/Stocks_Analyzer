@@ -51,6 +51,7 @@ STOCKS_DATA_PROVIDER=demo ./Start.sh         # synthetic offline data (no intern
 | **Screener** | Every S&P 500 member: price, 1D/1M/3M/YTD/1Y returns, 3-month return vs SPY, RSI(14), distance from 52-week high, 60-day volatility, and signal chips (above/below 200-day, golden/death cross, oversold/overbought, near 52w high). Sort on any column; filter by text, sector, signal or watchlist. |
 | **Sectors** | Median returns per GICS sector and the share of each sector's stocks trading above their 200-day average (a quick breadth gauge). Click a sector to filter the screener. |
 | **Portfolio** | Import a Robinhood CSV: holdings, cost basis, unrealized and realized P/L, dividends, position weights and sector concentration. ETFs and non-S&P names are priced too. |
+| **Odds** | For any symbol and expiry: the expected move, a probability cone on the chart, and the odds of finishing above/below or touching any price, shown two ways: what option prices imply, and what the stock actually did over every past window of the same length (10 years of history). Includes a **strategy builder** (templates or your own 1–4 legs) with a P/L chart, max profit/loss, breakevens, Greeks, chance of profit and average P/L under both kinds of odds, and a simulation of take-profit / stop-loss exits. Also shows IV history and IV rank from the automatic log. |
 | **Options** | Grades your options trades from the Robinhood activity CSV: win rate, P/L, average win vs. loss, profit factor and largest loss, grouped by strategy, days to expiry, bought vs. sold, call vs. put, underlying, weekday or outcome. Lists every round trip and contracts still open. |
 | **Robinhood** | Optional live, read-only connection: stock and option positions with live P/L, IV and Greeks, plus an option chain viewer (bid/ask, spread %, IV, delta, theta, open interest, chance of profit, and the expected move). |
 | **Detail** (click any row) | Candlestick chart with SMA 50/200 and an RSI panel, key stats, and a watchlist toggle. |
@@ -68,6 +69,22 @@ symbol,shares,avg_cost
 AAPL,10,150
 VOO,3,400
 ```
+
+## Automatic IV log
+
+Robinhood doesn't show implied-volatility history, so the app records its own.
+Every trading day at **3:45pm ET** (while quotes are still live) it saves, for
+SPY, QQQ, IWM, your watchlist and your holdings (up to 40 symbols):
+front-expiry ATM IV and straddle (the expected move), 30-day IV, 25-delta skew,
+and 20-day realized volatility, into `data/history.sqlite`.
+
+- It runs inside the app, so keep **autostart** on for the program in the manager.
+  If the app was down at 3:45 it catches up when it starts (until 8pm ET).
+- Holidays are skipped. Robinhood is used when connected, otherwise Yahoo Finance.
+- **Log now** on the Odds tab takes an extra snapshot, which the 3:45pm one replaces.
+- IV rank appears after 20 logged days; the expected-move track record fills in as
+  logged expiries pass.
+- `STOCKS_IV_LOGGER=0` turns it off; `STOCKS_IV_LOG_MAX` changes the symbol cap.
 
 ## Connecting Robinhood (optional, read-only)
 
@@ -139,6 +156,10 @@ app/options_history.py  options round trips + stats from the activity CSV
 app/auth.py         app token check + sign-in throttle
 app/robinhood.py    read-only Robinhood client (GET only, cached)
 app/rh_login.py     terminal login command (python -m app.rh_login)
+app/probability.py  Black-Scholes, implied vs historical odds, probability cone
+app/options_data.py option chains from Robinhood / Yahoo / demo in one shape
+app/strategy.py     strategy P/L, breakevens, expected value, exit-rule simulation
+app/iv_logger.py    daily IV snapshot scheduler + IV rank / expected-move record
 static/             single-page UI (plain JS, vendored Lightweight Charts)
 tests/              pytest suite
 ```

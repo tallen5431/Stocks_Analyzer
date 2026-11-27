@@ -79,7 +79,7 @@ transaction history.
 
 ### Next phases, ranked by value added
 
-Steps 2–4 are built. Step 4 also includes a basic chain viewer (IV, Greeks, spread,
+Steps 2–6 and 8 are built (5, 6 and 8 as the Odds tab and the automatic IV log). Step 4 also includes a basic chain viewer (IV, Greeks, spread,
 open interest, expected move) as a first piece of step 5.
 
 Ordered by what most improves decisions per hour of work. Each step builds on the
@@ -90,10 +90,10 @@ one before it.
 | 2 ✅ | **App access token** (`STOCKS_APP_TOKEN`) | Required before any brokerage access | S | — |
 | 3 ✅ | **Options in the CSV import**: grade your own trades | Highest. Shows what actually works for you | M | Nothing new |
 | 4 ✅ | **Robinhood read-only session** (see below) | Real-time chains with Greeks, plus live positions | M | Step 2 |
-| 5 | **Options tab**: IV vs. realized volatility, IV rank, expected move, liquidity, event warnings | Stops overpaying for premium | M | Step 4 (or yfinance, delayed) |
-| 6 | **Trade calculator**: breakeven, max loss, probability of profit/touch, theta per day, P/L curve | Better entries and sizing | M | Step 5 |
+| 5 ✅ | **Options tab**: IV vs. realized volatility, IV rank, expected move, liquidity, event warnings | Stops overpaying for premium | M | Step 4 (or yfinance, delayed) |
+| 6 ✅ | **Trade calculator**: breakeven, max loss, probability of profit/touch, theta per day, P/L curve | Better entries and sizing | M | Step 5 |
 | 7 | **Open-position monitor**: live P/L, Greeks, days to expiry, "50% of max profit" and "breakeven breached" flags | Better exits | S | Step 4 |
-| 8 | **Scheduled refresh and IV history**: snapshot IV daily so IV rank becomes your own data | Accurate IV rank | S | Step 4 |
+| 8 ✅ | **Scheduled refresh and IV history**: snapshot IV daily so IV rank becomes your own data | Accurate IV rank | S | Step 4 |
 | 9 | **Alerts** (ntfy or Pushover) for the step 7 flags and earnings-before-expiry | Acting in time | S | Step 7 |
 | 10 | **Rule backtests** on the IV history collected by step 8 | Validates strategies before risking money | L | Months of step 8 data, or a paid history feed |
 
