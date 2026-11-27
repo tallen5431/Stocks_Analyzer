@@ -171,8 +171,7 @@ def needs_backfill() -> bool:
 def save_daily_bars() -> int:
     """After the close: last 5 days of 1-minute bars (fills any missed days)."""
     n = save_bars(_download_bars(bar_symbols(), "5d", "1m"), "1m")
-    state.update(last_bars=datetime.now(pr.ET).isoformat(timespec="minutes"),
-                 bars_date=datetime.now(pr.ET).date().isoformat())
+    state["last_bars"] = datetime.now(pr.ET).isoformat(timespec="minutes")
     return n
 
 
@@ -232,9 +231,11 @@ SNAP_COLS = ["ts", "symbol", "expiry", "dte", "spot", "atm_strike", "straddle", 
              "call_volume", "put_volume", "source", "strikes"]
 
 
-def save_snapshots(rows: list[dict]) -> None:
+def save_snapshots(rows: list[dict], replace: bool = True) -> None:
+    """Scheduled snapshots replace a row for their slot; manual ones never overwrite."""
+    verb = "INSERT OR REPLACE" if replace else "INSERT OR IGNORE"
     with _conn() as c:
-        c.executemany(f"INSERT OR REPLACE INTO snapshots VALUES ({','.join('?' * len(SNAP_COLS))})",
+        c.executemany(f"{verb} INTO snapshots VALUES ({','.join('?' * len(SNAP_COLS))})",
                       [tuple(r.get(k) for k in SNAP_COLS) for r in rows])
 
 
@@ -245,6 +246,7 @@ def snapshot_all(slot: dtime | None = None) -> dict:
         state["running"] = True
     try:
         now = datetime.now(pr.ET)
+        scheduled = slot is not None
         if slot is None:  # manual run: round down to 5 minutes so slots line up
             slot = now.replace(minute=now.minute // 5 * 5, second=0, microsecond=0).time()
         ts = f"{now.date().isoformat()} {slot.strftime('%H:%M')}"
@@ -252,7 +254,7 @@ def snapshot_all(slot: dtime | None = None) -> dict:
         for sym in load_config()["symbols"]:
             try:
                 rows = snapshot_symbol(sym, ts, now.date())
-                save_snapshots(rows)
+                save_snapshots(rows, replace=scheduled)
                 saved += len(rows)
             except Exception as exc:
                 errors.append(f"{sym} {ts[11:]}: {exc}")
@@ -300,12 +302,13 @@ def tick(now: datetime) -> None:
     slot = current_slot(now, cfg["interval_minutes"])
     key = f"{now.date()} {slot}" if slot else None
     if slot and key not in state["done_slots"] and market_open(now.date()):
-        state["done_slots"].add(key)
-        snapshot_all(slot)
+        result = snapshot_all(slot)
+        if result and result.get("started"):  # busy with a manual run: retry on the next tick
+            state["done_slots"].add(key)
     if (now.time() >= BARS_AFTER and state.get("bars_date") != now.date().isoformat()
             and market_open(now.date())):
-        state["bars_date"] = now.date().isoformat()
         save_daily_bars()
+        state["bars_date"] = now.date().isoformat()  # only the after-close save marks the day done
 
 
 def next_slot_label(now: datetime) -> str:

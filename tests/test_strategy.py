@@ -74,3 +74,26 @@ def test_chain_stats():
     iv30 = options_data.constant_maturity_iv([(7, 0.20), (35, 0.30)], 30)
     assert 0.20 < iv30 < 0.30
     assert options_data.constant_maturity_iv([(45, 0.25)], 30) == 0.25
+
+
+def test_exit_rules_really_run_for_0dte():
+    from datetime import datetime, timedelta
+    exp = datetime.now(pr.ET).date().isoformat()
+    c = flat_chain(expiry=exp)
+    c["spot"] = 100.0
+    legs = [{"side": "sell", "type": "put", "strike": 95, "qty": 1}, {"side": "buy", "type": "put", "strike": 90, "qty": 1}]
+    try:
+        r = strategy.analyze(legs, c, paths=400, take_profit=0.5, stop_loss=2.0)
+    except ValueError:  # after the close there may be no usable quotes for today; skip
+        return
+    assert r["rules"]["with_rules"]["checks"] >= 12   # intraday checks, not one per day
+
+
+def test_debit_stop_of_1x_or_more_is_ignored_and_tp_counts_only_exits():
+    c = flat_chain()
+    r = strategy.analyze([{"side": "buy", "type": "call", "strike": 100, "qty": 1}], c,
+                         take_profit=None, stop_loss=2.0, paths=300)
+    assert r["rules"]["stop_loss"] is None
+    ic = strategy.analyze(strategy.build_template("iron_condor", c), c, take_profit=0.5, stop_loss=None, paths=500)
+    w = ic["rules"]["with_rules"]
+    assert w["took_profit"] <= w["chance_of_profit"] + 1e-9

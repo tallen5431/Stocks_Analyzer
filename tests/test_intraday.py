@@ -37,7 +37,10 @@ def test_config_validation(tmpdata):
 
 def test_tick_runs_each_slot_once_and_saves_bars_after_close(tmpdata, monkeypatch):
     calls = {"snap": 0, "bars": 0}
-    monkeypatch.setattr(intraday, "snapshot_all", lambda slot=None: calls.__setitem__("snap", calls["snap"] + 1))
+    def snap(slot=None):
+        calls["snap"] += 1
+        return {"started": True}
+    monkeypatch.setattr(intraday, "snapshot_all", snap)
     monkeypatch.setattr(intraday, "save_daily_bars", lambda: calls.__setitem__("bars", calls["bars"] + 1))
     intraday.tick(at(10, 0)); intraday.tick(at(10, 1)); intraday.tick(at(10, 2))
     assert calls["snap"] == 1
@@ -105,3 +108,22 @@ def test_straddle_sigma_roundtrip():
     assert zerodte.implied_sigma_from_straddle(straddle, S, T) == pytest.approx(sigma, rel=0.01)
     assert zerodte.slot_for(at(11, 33)) == "11:30" and zerodte.slot_for(at(8, 0)) == "09:35"
     assert zerodte.minutes_left("15:30") == 30
+
+
+def test_busy_slot_is_retried_and_manual_runs_do_not_overwrite(tmpdata, monkeypatch):
+    results = iter([{"started": False, "reason": "already running"}, {"started": True}])
+    calls = []
+    monkeypatch.setattr(intraday, "snapshot_all", lambda slot=None: calls.append(slot) or next(results))
+    intraday.tick(at(10, 0)); intraday.tick(at(10, 1)); intraday.tick(at(10, 2))
+    assert len(calls) == 2                        # retried once, then done
+    row = {k: None for k in intraday.SNAP_COLS}
+    row.update(ts="2026-11-27 10:00", symbol="SPY", expiry="2026-11-27", straddle=1.0)
+    intraday.save_snapshots([row])                               # scheduled
+    intraday.save_snapshots([{**row, "straddle": 9.9}], replace=False)  # manual, same slot
+    assert intraday.load_snapshots("SPY")["straddle"].tolist() == [1.0]
+
+
+def test_manual_bar_reload_does_not_skip_after_close_save(tmpdata, monkeypatch):
+    monkeypatch.setattr(intraday, "_download_bars", lambda syms, period, interval: {})
+    intraday.save_daily_bars()                    # e.g. "Reload bars" at 11am
+    assert intraday.state["bars_date"] is None

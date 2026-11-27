@@ -86,3 +86,19 @@ def test_incremental_sync(tmp_path, monkeypatch):
     journal.sync(); journal.sync()
     assert calls == [None, "2026-11-17"]
     assert len(journal.load_fills()) == 2
+
+
+def test_partly_closed_and_unsettled_trades_have_no_pl():
+    partial = [fill("o2", "c610", "buy", "open", 2, 2.00, "2026-11-27T16:00:00Z", typ="call", strike=610.0, expiry="2026-11-30"),
+               fill("c2", "c610", "sell", "close", 1, 3.00, "2026-11-27T16:30:00Z", typ="call", strike=610.0, expiry="2026-11-30")]
+    [t] = journal.build_trades(partial, settle=lambda s, e: None, now=NOW)
+    assert t["status"] == "partly closed" and t["pl"] is None and t["realized_pl"] == 100
+    unsettled = [fill("o4", "p595", "sell", "open", 1, 1.0, "2026-11-20T15:00:00Z", strike=595.0)]
+    [u] = journal.build_trades(unsettled, settle=lambda s, e: None, now=NOW)
+    assert u["pl"] is None and "no settlement price" in u["outcome"]
+
+
+def test_unmatched_closes_are_reported():
+    journal.build_trades([fill("c9", "p600", "buy", "close", 1, 0.5, "2026-11-20T15:00:00Z")],
+                         settle=lambda s, e: None, now=NOW)
+    assert journal.unmatched and journal.unmatched[0]["qty"] == 1

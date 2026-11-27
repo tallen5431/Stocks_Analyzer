@@ -8,6 +8,7 @@ the rest of the app.
 from __future__ import annotations
 
 import sqlite3
+import time
 import zlib
 
 import numpy as np
@@ -132,13 +133,32 @@ def get_long_history(symbol: str, provider=None) -> pd.DataFrame | None:
     if _long_cache is None:
         _long_cache = PriceCache(config.ensure_data_dir() / "prices_long.sqlite")
     df = _long_cache.get(symbol)
-    stale = df is None or (pd.Timestamp.today().normalize() - df.index[-1]).days > 3
-    if stale:
+    done = last_completed_session()
+    stale = df is None or df.index[-1].date() < done
+    recently_tried = time.time() - _long_attempts.get(symbol, 0) < 3600  # holidays: don't refetch every call
+    if stale and not recently_tried:
+        _long_attempts[symbol] = time.time()
         try:
             fetched = (provider or get_provider()).history([symbol], LONG_PERIOD)
         except Exception:
             fetched = {}
         if symbol in fetched:
-            _long_cache.put({symbol: fetched[symbol]})
-            df = fetched[symbol]
+            # Drop any row for a session that hasn't finished: its "Close" is just the latest price.
+            fresh = fetched[symbol][fetched[symbol].index.date <= done]
+            _long_cache.put({symbol: fresh})
+            df = fresh
     return df
+
+
+_long_attempts: dict[str, float] = {}
+
+
+def last_completed_session():
+    """The most recent weekday whose close (+15 min for final prints) has passed, in New York."""
+    from datetime import datetime as _dt, timedelta, time as _t
+    from zoneinfo import ZoneInfo
+    now = _dt.now(ZoneInfo("America/New_York"))
+    d = now.date() if now.time() >= _t(16, 15) else now.date() - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d

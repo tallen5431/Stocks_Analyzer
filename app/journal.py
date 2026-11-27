@@ -25,6 +25,7 @@ from . import config, events, intraday, prices, probability as pr, robinhood, ze
 
 MULT = 100
 MIN_SAMPLE = 5  # trades needed before a bucket is called out as working / not working
+unmatched: list[dict] = []  # closing fills with no opening fill in the synced history
 
 state = {"synced_at": None, "error": None}
 
@@ -119,6 +120,7 @@ def build_trades(fills: list[dict], settle=settle_price, now: datetime | None = 
     now = (now or datetime.now(pr.ET)).astimezone(pr.ET)
     lots: dict[str, list[dict]] = defaultdict(list)
     legs: list[dict] = []
+    unmatched.clear()
     for f in sorted(fills, key=lambda f: f["time"] or ""):
         if not f.get("qty"):
             continue
@@ -138,6 +140,9 @@ def build_trades(fills: list[dict], settle=settle_price, now: datetime | None = 
             legs.append(_leg(lot, take, f["price"], t, "closed"))
             lot["left"] -= take
             remaining -= take
+        if remaining > 1e-9:  # a close with no matching open (opened before the history starts)
+            unmatched.append({"symbol": f["symbol"], "strike": f["strike"], "type": f["type"],
+                              "expiry": f["expiry"], "qty": remaining, "time": f["time"]})
 
     # Whatever is still open: expired (settle at intrinsic) or genuinely open.
     for inst_lots in lots.values():
@@ -150,8 +155,9 @@ def build_trades(fills: list[dict], settle=settle_price, now: datetime | None = 
                 px = settle(lot["symbol"], lot["expiry"])
                 intrinsic = None if px is None else (max(px - lot["strike"], 0) if lot["type"] == "call"
                                                      else max(lot["strike"] - px, 0))
-                legs.append(_leg(lot, lot["left"], intrinsic, exp_close,
-                                 "expired" if not intrinsic else "expired ITM"))
+                outcome = ("expired (no settlement price)" if intrinsic is None
+                           else "expired" if not intrinsic else "expired ITM")
+                legs.append(_leg(lot, lot["left"], intrinsic, exp_close, outcome))
             else:
                 legs.append(_leg(lot, lot["left"], None, None, "open"))
 
@@ -177,6 +183,7 @@ def _trade(order_id: str, legs: list[dict]) -> dict:
     closed = [l for l in legs if l["outcome"] != "open"]
     status = "open" if not closed else ("closed" if len(closed) == len(legs) else "partly closed")
     pls = [l["pl"] for l in closed if l["pl"] is not None]
+    complete = status == "closed" and len(pls) == len(closed)  # every leg finished AND priced
     times = [l["close_time"] for l in closed if l["close_time"]]
     outcomes = sorted({l["outcome"] for l in closed})
     return {
@@ -188,8 +195,10 @@ def _trade(order_id: str, legs: list[dict]) -> dict:
         "legs": [{k: l[k] for k in ("side", "type", "strike", "expiry", "qty", "open_price", "close_price", "outcome")}
                  for l in sorted(legs, key=lambda l: (l["type"], l["strike"]))],
         "status": status, "outcome": "/".join(outcomes) if outcomes else "open",
-        "pl": round(sum(pls), 2) if pls and status != "open" else None,
-        "pl_pct": round(sum(pls) / abs(net_open), 4) if pls and net_open and status != "open" else None,
+        # Only fully closed, fully priced trades get a P/L; that's what the stats use.
+        "pl": round(sum(pls), 2) if complete else None,
+        "pl_pct": round(sum(pls) / abs(net_open), 4) if complete and net_open else None,
+        "realized_pl": round(sum(pls), 2) if pls else None,
         "hold_minutes": int((max(times) - open_time).total_seconds() // 60) if times else None,
     }
 
@@ -249,7 +258,10 @@ class _Context:
         if b.empty:
             return None, None
         day = b[b["date"] == t.strftime("%Y-%m-%d")]
-        before = day[day["time"] <= t.strftime("%H:%M")]
+        # Bar times are START times: only use bars that had finished by the entry.
+        mins = day["time"].str[:2].astype(int) * 60 + day["time"].str[3:].astype(int)
+        length = day["interval"].map({"1m": 1, "5m": 5}).fillna(5)
+        before = day[mins + length <= t.hour * 60 + t.minute]
         if before.empty:
             return None, None
         return float(before["close"].iloc[-1]), float(day["open"].iloc[0])
@@ -258,7 +270,8 @@ class _Context:
         key = (symbol, slot)
         if key not in self.typical:
             w = zerodte.remaining_moves(self.bar(symbol), slot)
-            self.typical[key] = w.get("median_abs") if w.get("count", 0) >= 10 else None
+            # A straddle prices the average absolute move, so compare with the mean.
+            self.typical[key] = w.get("mean_abs") if w.get("count", 0) >= 10 else None
         return self.typical[key]
 
 
@@ -333,7 +346,7 @@ def report(trades: list[dict]) -> dict:
             groups[key].append(t)
         by[dim] = sorted(({"group": g, **_stats(ts)} for g, ts in groups.items()), key=lambda r: str(r["group"]))
     return {"overall": _stats(done), "by": by, "insights": insights(by, _stats(done)),
-            "dimensions": DIMENSIONS, "trades": trades,
+            "dimensions": DIMENSIONS, "trades": trades, "unmatched_closes": list(unmatched),
             "open": [t for t in trades if t["status"] != "closed"]}
 
 

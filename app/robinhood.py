@@ -18,7 +18,7 @@ import os
 import re
 import threading
 import time
-from datetime import date
+from datetime import date, datetime
 
 import requests
 
@@ -243,12 +243,17 @@ class Client:
             raw = self._get_all(f"{API}/options/orders/", params)
             out = []
             for o in raw:
-                if o.get("state") != "filled":
+                # Keep anything that actually traded, including a partial fill that was
+                # then cancelled (state "cancelled" but processed_quantity > 0).
+                legs_filled = any(leg.get("executions") for leg in o.get("legs", []))
+                if o.get("state") != "filled" and not legs_filled and not (_f(o.get("processed_quantity")) or 0) > 0:
                     continue
                 for leg in o.get("legs", []):
                     inst = self._instrument(leg["option"])
                     execs = leg.get("executions") or [{
-                        "price": o.get("price"), "quantity": o.get("processed_quantity") or o.get("quantity"),
+                        "price": o.get("price"),
+                        "quantity": o.get("processed_quantity") if o.get("state") != "filled"
+                        else (o.get("processed_quantity") or o.get("quantity")),
                         "timestamp": o.get("updated_at")}]
                     for ex in execs:
                         out.append({
@@ -358,7 +363,10 @@ def _f(x):
 
 
 def _dte(expiry: str | None):
-    return (date.fromisoformat(expiry) - date.today()).days if expiry else None
+    # Expiry dates are US market dates: count days in New York time, not the server's.
+    from zoneinfo import ZoneInfo
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    return (date.fromisoformat(expiry) - today).days if expiry else None
 
 
 def _greeks(m: dict) -> dict:

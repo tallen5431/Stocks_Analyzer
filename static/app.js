@@ -631,16 +631,16 @@ async function loadZ() {
 function zVerdict(d) {
   const f = d.front, h = d.history;
   if (!f || !f.straddle || !h.count) return { cls: '', text: 'Not enough data for a verdict yet.', sub: '' };
-  const ratio = f.pct / h.median_abs;
-  const typ$ = h.median_abs * d.spot;
+  const ratio = f.pct / h.mean_abs;  // a straddle prices the average move, so compare with the mean
+  const typ$ = h.mean_abs * d.spot;
   const beat = d.straddle_exceeded_hist;
-  const priced = `±${fmt.usd(f.straddle)} (${pctA(f.pct)})`, typical = `±${fmt.usd(typ$)} (${pctA(h.median_abs)})`;
+  const priced = `±${fmt.usd(f.straddle)} (${pctA(f.pct)})`, typical = `±${fmt.usd(typ$)} (${pctA(h.mean_abs)})`;
   let cls = '', text;
   if (ratio > 1.15) { cls = 'rich'; text = `Straddle RICH ${ratio.toFixed(2)}×: priced ${priced} vs typical ${typical}. Favors sellers.`; }
   else if (ratio < 0.85) { cls = 'cheap'; text = `Straddle CHEAP ${ratio.toFixed(2)}×: priced ${priced} vs typical ${typical}. Favors buyers.`; }
   else text = `Straddle FAIR ${ratio.toFixed(2)}×: priced ${priced} vs typical ${typical}.`;
   const v1 = (d.vix || {})['^VIX1D'];
-  const sub = [`Typical = median move from ${d.at} to the close over ${h.count} days.`,
+  const sub = [`Typical = average move from ${d.at} to the close over ${h.count} days.`,
     beat != null ? `The move beat the straddle on ${pct0(beat)} of days (≈42% if fairly priced).` : '',
     v1 ? `VIX1D ${v1.value.toFixed(1)} (higher than ${pct0(v1.percentile_1y)} of the past year).` : '',
     d.today_event ? `⚑ ${d.today_event} today.` : ''].filter(Boolean).join(' ');
@@ -660,7 +660,7 @@ function renderZ() {
   $('#zCards').innerHTML = card(`${fmt.esc(d.symbol)} price`, fmt.usd(d.spot)) +
     card('As of', `${d.at} ET <span class="muted">(${Math.floor(d.minutes_left / 60)}h ${d.minutes_left % 60}m left)</span>`) +
     (f ? card(`${f.dte}DTE straddle (priced in)`, `±${fmt.usd(f.straddle)} <span class="muted">(${pctA(f.pct)})</span>`) : card('0DTE straddle', '—')) +
-    card('Typical move to close', h.count ? `±${fmt.usd(h.median_abs * d.spot)} <span class="muted">(${pctA(h.median_abs)}) · 80% of days under ${pctA(h.p80_abs)}</span>` : '<span class="muted">no bars yet</span>') +
+    card('Typical move to close', h.count ? `±${fmt.usd(h.mean_abs * d.spot)} <span class="muted">(${pctA(h.mean_abs)} average) · 80% of days under ${pctA(h.p80_abs)}</span>` : '<span class="muted">no bars yet</span>') +
     card('Move beat the straddle', d.straddle_exceeded_hist == null ? '—' : `${pct0(d.straddle_exceeded_hist)} <span class="muted">of ${h.count} days</span>`) +
     others + vixCard();
   const filt = { all: 'all days', normal: 'normal days', events: 'event days' }[d.days_filter];
@@ -737,7 +737,7 @@ function renderCollector(st) {
 
 async function loadEvents() {
   const d = await api('/api/events');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });  // YYYY-MM-DD in ET
   const soon = Object.entries(d.events).filter(([k]) => k >= today).sort().slice(0, 8);
   $('#zEvents').innerHTML = `<b>Event days</b> <span class="hint">(FOMC and jobs-report days built in; add CPI and others yourself)</span><br>
     Upcoming: ${soon.map(([k, v]) => `${k} ${fmt.esc(v)}`).join(' · ') || 'none listed'}

@@ -174,10 +174,12 @@ def _atm_iv(chain):
 
 
 def simulate_rules(legs, S0, T, sigma, net, max_profit, take_profit, stop_loss, paths=3000, seed=1):
-    """Random price paths (implied vol, no drift), checked once per trading day.
-    Exits at take_profit x max profit, or when the loss reaches stop_loss x the
-    premium (credit received, or debit paid). Otherwise holds to expiry."""
-    steps = max(1, min(int(round(T * 252)), 120))
+    """Random price paths (implied vol, no drift), checked every ~15 minutes of
+    calendar time (at least 12 checks, at most 200), so 0-2 DTE trades get real
+    intraday checks. Exits at take_profit x max profit, or when the loss reaches
+    stop_loss x the premium. For a debit trade the most you can lose is the debit,
+    so a stop of 1x or more can never trigger and is treated as "no stop"."""
+    steps = max(12, min(int(T * 365 * 24 * 4), 200))
     dt = T / steps
     rng = np.random.default_rng(seed)
     z = rng.standard_normal((paths, steps))
@@ -185,6 +187,8 @@ def simulate_rules(legs, S0, T, sigma, net, max_profit, take_profit, stop_loss, 
 
     hold = pl_at_expiry(legs, S[:, -1])
     tp_level = take_profit * max_profit if take_profit and max_profit and max_profit > 0 else None
+    if stop_loss and net and net < 0 and stop_loss >= 1:
+        stop_loss = None  # debit trade: a stop at >= 1x the debit can never be hit
     sl_level = -stop_loss * abs(net) if stop_loss and net else None
     exit_pl = hold.copy()
     exit_day = np.full(paths, steps, dtype=float)
@@ -208,6 +212,7 @@ def simulate_rules(legs, S0, T, sigma, net, max_profit, take_profit, stop_loss, 
         "hold": {"chance_of_profit": float(np.mean(hold > 0)), "expected_pl": float(hold.mean())},
         "with_rules": {"chance_of_profit": float(np.mean(exit_pl > 0)), "expected_pl": float(exit_pl.mean()),
                        "avg_days_held": float(exit_day.mean() * T * 365 / steps),
-                       "took_profit": float(np.mean(exit_pl >= tp_level)) if tp_level is not None else None,
-                       "stopped_out": float(np.mean(done & (exit_pl <= sl_level))) if sl_level is not None else None},
+                       "took_profit": float(np.mean(done & (exit_pl >= tp_level))) if tp_level is not None else None,
+                       "stopped_out": float(np.mean(done & (exit_pl <= sl_level))) if sl_level is not None else None,
+                       "checks": steps},
     }

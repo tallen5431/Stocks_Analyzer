@@ -129,7 +129,8 @@ def _side(bid, ask, last, iv, oi, vol):
         except (TypeError, ValueError):
             return None
     bid, ask, last = f(bid), f(ask), f(last)
-    mark = (bid + ask) / 2 if bid and ask else last
+    # A 0 bid is a real quote (common far out of the money): use the mid, not a stale last trade.
+    mark = (bid + ask) / 2 if bid is not None and ask else last
     return {"bid": bid, "ask": ask, "mark": mark, "implied_volatility": f(iv),
             "open_interest": f(oi), "volume": f(vol),
             "delta": None, "gamma": None, "theta": None, "vega": None}

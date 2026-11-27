@@ -242,3 +242,17 @@ def test_login_rate_limited():
     from app import rh_login
     with pytest.raises(rh_login.LoginError, match="too many"):
         run_handshake(Script((429, {"detail": "Request was throttled."})))
+
+
+def test_partially_filled_cancelled_orders_are_kept(tmp_path):
+    r = routes()
+    r[f"{API}/options/orders/"] = {"results": [
+        {"id": "a", "state": "cancelled", "chain_symbol": "SPY", "processed_quantity": "2", "quantity": "5",
+         "price": "1.00", "updated_at": "2026-11-20T15:00:00Z",
+         "legs": [{"option": OPT_URL, "side": "sell", "position_effect": "open",
+                   "executions": [{"price": "1.00", "quantity": "2", "timestamp": "2026-11-20T15:00:00Z"}]}]},
+        {"id": "b", "state": "cancelled", "chain_symbol": "SPY", "processed_quantity": "0", "quantity": "1",
+         "legs": [{"option": OPT_URL, "side": "buy", "position_effect": "open", "executions": []}]}], "next": None}
+    c = make_client(tmp_path, r)
+    fills = c.option_order_history()
+    assert [(f["order_id"], f["qty"]) for f in fills] == [("a", 2.0)]
