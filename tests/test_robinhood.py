@@ -150,7 +150,8 @@ def test_no_trading_or_transfer_code_anywhere():
     banned = re.compile(r"order_|/orders/|cancel_|withdraw|deposit|ach_relationships|banktransfers"
                         r"|(?:http|session|requests|rh)\.(?:post|put|patch|delete)\(|request_post|request_delete", re.I)
     app_dir = Path(__file__).resolve().parent.parent / "app"
-    allowed = {("robinhood.py", 'r = self.http.post(f"{API}/oauth2/token/", data=payload, timeout=15)')}
+    allowed = {("robinhood.py", 'r = self.http.post(f"{API}/oauth2/token/", data=payload, timeout=15)'),
+               ("rh_login.py", "res = SESSION.post(url, data=payload, headers=headers or None, timeout=20)")}
     hits = []
     for f in app_dir.glob("*.py"):
         if f.name == "main.py":  # FastAPI route decorators (@app.post/put/delete) are our own API
@@ -170,3 +171,71 @@ def test_rh_login_session_file_is_private(tmp_path, monkeypatch):
     assert stat.S_IMODE(p.parent.stat().st_mode) == 0o700
     assert rh_login.status() == 0
     assert rh_login.logout() == 0 and not p.exists()
+
+
+# ---- login handshake (no network) -------------------------------------------------
+
+class Script:
+    """Fake Robinhood login endpoint that replays scripted responses."""
+
+    def __init__(self, *responses):
+        self.responses, self.calls = list(responses), []
+
+    def __call__(self, url, payload, headers=None):
+        self.calls.append((url, dict(payload), dict(headers or {})))
+        return self.responses.pop(0)
+
+
+def run_handshake(script, answers=(), verified=None):
+    from app import rh_login
+    answers = list(answers)
+    verify = (lambda dev, wf: verified.append(wf)) if verified is not None else (lambda dev, wf: None)
+    return rh_login.handshake("user", "pw", 24, script, lambda prompt: answers.pop(0), verify,
+                              "dev-1", log=lambda *a: None)
+
+
+def test_login_device_approval_then_token():
+    verified = []
+    s = Script((403, {"verification_workflow": {"id": "wf1", "workflow_status": "internal_pending"}}),
+               (200, {"access_token": "tok", "refresh_token": "r", "expires_in": 86400}))
+    assert run_handshake(s, verified=verified)["access_token"] == "tok"
+    assert verified == ["wf1"] and len(s.calls) == 2
+
+
+def test_login_authenticator_code():
+    s = Script((400, {"mfa_required": True, "mfa_type": "app"}),
+               (400, {"detail": "Please enter a valid code."}),
+               (200, {"access_token": "tok"}))
+    assert run_handshake(s, answers=["111111", "222222"])["access_token"] == "tok"
+    assert s.calls[1][1]["mfa_code"] == "111111" and s.calls[2][1]["mfa_code"] == "222222"
+
+
+def test_login_old_style_challenge_sets_header():
+    s = Script((400, {"challenge": {"id": "ch1", "type": "sms"}}),
+               (200, {"status": "validated"}),
+               (200, {"access_token": "tok"}))
+    assert run_handshake(s, answers=["123456"])["access_token"] == "tok"
+    assert s.calls[1][0].endswith("/challenge/ch1/respond/") and s.calls[1][1] == {"response": "123456"}
+    assert s.calls[2][2]["X-ROBINHOOD-CHALLENGE-RESPONSE-ID"] == "ch1"
+
+
+def test_login_bad_credentials_shows_message_without_crashing():
+    from app import rh_login
+    s = Script((400, {"detail": "Unable to log in with provided credentials."}))
+    with pytest.raises(rh_login.LoginError) as e:
+        run_handshake(s)
+    assert "Unable to log in with provided credentials." in str(e.value)
+
+
+def test_login_unexpected_response_lists_field_names_only():
+    from app import rh_login
+    s = Script((200, {"some_new_step": {"secret": "zzz"}, "token_hint": "abc"}))
+    with pytest.raises(rh_login.LoginError) as e:
+        run_handshake(s)
+    assert "some_new_step" in str(e.value) and "zzz" not in str(e.value) and "abc" not in str(e.value)
+
+
+def test_login_rate_limited():
+    from app import rh_login
+    with pytest.raises(rh_login.LoginError, match="too many"):
+        run_handshake(Script((429, {"detail": "Request was throttled."})))
