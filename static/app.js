@@ -136,7 +136,30 @@ const pfCols = [
   { key: 'pl_pct', sm: false, label: 'P/L %', f: (r) => fmt.pct(r.pl_pct) },
   { key: 'weight', sm: false, label: 'Weight', f: (r) => r.weight == null ? '—' : (r.weight * 100).toFixed(1) + '%' },
 ];
-const card = (k, v) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+// Plain-language definitions, shown on hover for card labels and in the page footer.
+const GLOSSARY = [
+  ['IV rank', 'Where implied volatility sits in its own past-year range: 0% = lowest, 100% = highest.'],
+  ['straddle', 'Buying the at-the-money call and put. Its price is the move the market is charging for, up or down, by expiry.'],
+  ['Expected move', 'The at-the-money straddle price: the size of move, either way, that options are pricing in by expiry.'],
+  ['Implied vol', 'Implied volatility (IV): how big a move option prices assume, expressed per year.'],
+  ['Realized vol', 'How much the stock has actually been moving recently, on the same yearly scale as IV.'],
+  ['VIX1D', 'VIX1D / VIX9D / VIX: the market\'s expected S&P 500 volatility over the next 1 day, 9 days and 30 days. Higher = more movement priced in.'],
+  ['DTE', 'Days to expiry. 0DTE = the option expires today.'],
+  ['Delta', 'How much the position gains or loses for a $1 move in the stock, in shares.'],
+  ['Theta', 'What time decay earns (+) or costs (−) the position per day if nothing else changes.'],
+  ['Vega', 'How much the position gains or loses if implied volatility rises one point.'],
+  ['Profit factor', 'Total won ÷ total lost. Above 1 = profitable overall.'],
+  ['Win rate', 'Share of trades that made money.'],
+];
+const tipFor = (label) => {
+  const l = String(label).toLowerCase();
+  const hit = GLOSSARY.find(([k]) => l.includes(k.toLowerCase()));
+  return hit ? hit[1] : '';
+};
+const card = (k, v) => {
+  const tip = tipFor(k.replace(/<[^>]*>/g, ''));
+  return `<div class="card"><div class="k"${tip ? ` title="${fmt.esc(tip)}" data-tip` : ''}>${k}</div><div class="v">${v}</div></div>`;
+};
 function renderPortfolio() {
   if (!pfData || pfData.empty) {
     $('#pfSummary').innerHTML = '<p class="muted">No portfolio imported yet.</p>';
@@ -628,22 +651,31 @@ async function loadZ() {
   } catch (err) { $('#zInfo').textContent = err.message; }
 }
 
+// "1.18× expensive" style tag, same thresholds and colors as the verdict.
+const priceTag = (r) => r == null ? '—'
+  : `<span class="tag ${r > 1.15 ? 'expensive' : r < 0.85 ? 'cheap' : ''}">${r.toFixed(2)}× ${r > 1.15 ? 'expensive' : r < 0.85 ? 'cheap' : 'fair'}</span>`;
+
 function zVerdict(d) {
   const f = d.front, h = d.history;
   if (!f || !f.straddle || !h.count) return { cls: '', text: 'Not enough data for a verdict yet.', sub: '' };
-  const ratio = f.pct / h.mean_abs;  // a straddle prices the average move, so compare with the mean
-  const typ$ = h.mean_abs * d.spot;
-  const beat = d.straddle_exceeded_hist;
-  const priced = `±${fmt.usd(f.straddle)} (${pctA(f.pct)})`, typical = `±${fmt.usd(typ$)} (${pctA(h.mean_abs)})`;
-  let cls = '', text;
-  if (ratio > 1.15) { cls = 'rich'; text = `Straddle RICH ${ratio.toFixed(2)}×: priced ${priced} vs typical ${typical}. Favors sellers.`; }
-  else if (ratio < 0.85) { cls = 'cheap'; text = `Straddle CHEAP ${ratio.toFixed(2)}×: priced ${priced} vs typical ${typical}. Favors buyers.`; }
-  else text = `Straddle FAIR ${ratio.toFixed(2)}×: priced ${priced} vs typical ${typical}.`;
+  // Price vs value: the straddle's cost compared with the average move it has had to pay for.
+  const ratio = f.pct / h.mean_abs;
+  const move$ = h.mean_abs * d.spot;
+  let cls = '', label;
+  if (ratio > 1.15) { cls = 'expensive'; label = 'Options look EXPENSIVE'; }
+  else if (ratio < 0.85) { cls = 'cheap'; label = 'Options look CHEAP'; }
+  else label = 'Options look FAIRLY PRICED';
+  const text = `${label} <span class="ratio">${ratio.toFixed(2)}×</span>`;
+  const detail = `The ${f.dte}DTE straddle costs <b>${fmt.usd(f.straddle)}</b> (±${pctA(f.pct)}); ` +
+    `${fmt.esc(d.symbol)}'s average move from ${d.at} to the close has been <b>${fmt.usd(move$)}</b> (${pctA(h.mean_abs)}) over ${h.count} days.`;
+  const who = cls === 'expensive' ? 'Expensive favors selling premium (credit spreads, iron condors).'
+    : cls === 'cheap' ? 'Cheap favors buying options (long calls/puts, debit spreads).' : '';
   const v1 = (d.vix || {})['^VIX1D'];
-  const sub = [`Typical = average move from ${d.at} to the close over ${h.count} days.`,
-    beat != null ? `The move beat the straddle on ${pct0(beat)} of days (≈42% if fairly priced).` : '',
-    v1 ? `VIX1D ${v1.value.toFixed(1)} (higher than ${pct0(v1.percentile_1y)} of the past year).` : '',
-    d.today_event ? `⚑ ${d.today_event} today.` : ''].filter(Boolean).join(' ');
+  const beat = d.straddle_exceeded_hist;
+  const sub = [detail, who,
+    beat != null ? `The move was bigger than the straddle on ${pct0(beat)} of days (about 42% when fairly priced).` : '',
+    v1 ? `VIX1D ${v1.value.toFixed(1)}, higher than ${pct0(v1.percentile_1y)} of the past year.` : '',
+    d.today_event ? `⚑ ${fmt.esc(d.today_event)} today.` : ''].filter(Boolean).join(' ');
   return { cls, text, sub };
 }
 
@@ -660,8 +692,8 @@ function renderZ() {
   $('#zCards').innerHTML = card(`${fmt.esc(d.symbol)} price`, fmt.usd(d.spot)) +
     card('As of', `${d.at} ET <span class="muted">(${Math.floor(d.minutes_left / 60)}h ${d.minutes_left % 60}m left)</span>`) +
     (f ? card(`${f.dte}DTE straddle (priced in)`, `±${fmt.usd(f.straddle)} <span class="muted">(${pctA(f.pct)})</span>`) : card('0DTE straddle', '—')) +
-    card('Typical move to close', h.count ? `±${fmt.usd(h.mean_abs * d.spot)} <span class="muted">(${pctA(h.mean_abs)} average) · 80% of days under ${pctA(h.p80_abs)}</span>` : '<span class="muted">no bars yet</span>') +
-    card('Move beat the straddle', d.straddle_exceeded_hist == null ? '—' : `${pct0(d.straddle_exceeded_hist)} <span class="muted">of ${h.count} days</span>`) +
+    card('Average move to close', h.count ? `±${fmt.usd(h.mean_abs * d.spot)} <span class="muted">(${pctA(h.mean_abs)} average) · 80% of days under ${pctA(h.p80_abs)}</span>` : '<span class="muted">no bars yet</span>') +
+    card('Move bigger than straddle', d.straddle_exceeded_hist == null ? '—' : `${pct0(d.straddle_exceeded_hist)} <span class="muted">of ${h.count} days</span>`) +
     others + vixCard();
   const filt = { all: 'all days', normal: 'normal days', events: 'event days' }[d.days_filter];
   $('#zBasis').textContent = h.count ? `history: ${h.count} ${filt}, ${h.first} to ${h.last}, from ${d.at} to the close` : 'history: none yet';
@@ -675,13 +707,14 @@ function renderZ() {
       <td class="${dc(x, 'above')}">${hp(x.implied, 'above')} · ${hp(x.historical, 'above')}</td><td class="hide-sm ${dc(x, 'below')}">${hp(x.implied, 'below')} · ${hp(x.historical, 'below')}</td>
       <td class="${dc(x, 'touch')}">${hp(x.implied, 'touch')} · ${hp(x.historical, 'touch')}</td></tr>`).join('') + '</tbody>';
   if (d.record.length) {
-    $('#zRecord').innerHTML = `<thead><tr><th class="l">Time (ET)</th><th>Days</th><th>Avg priced move</th><th>Avg actual move</th>
-        <th>Actual ÷ priced</th><th>Move beat straddle</th><th>…normal days</th></tr></thead><tbody>` +
+    $('#zRecord').innerHTML = `<thead><tr><th class="l">Time (ET)</th><th>Days</th><th>Straddle cost<br><span class="muted">avg, % of price</span></th>
+        <th>Actual move<br><span class="muted">avg, to the close</span></th><th>Price ÷ move</th>
+        <th class="hide-sm">Move bigger than straddle</th><th class="hide-sm">…normal days only</th></tr></thead><tbody>` +
       d.record.map((r) => `<tr><td class="l">${r.slot}</td><td>${r.days}${r.event_days ? ` <span class="muted">(${r.event_days} event)</span>` : ''}</td>
         <td>${pctA(r.avg_priced)}</td><td>${pctA(r.avg_actual)}</td>
-        <td class="${r.ratio < 1 ? 'up' : 'down'}">${r.ratio == null ? '—' : r.ratio.toFixed(2)}</td>
-        <td>${pct0(r.exceeded)}</td><td>${pct0(r.exceeded_normal_days)}</td></tr>`).join('') + '</tbody>';
-    $('#zRecordNote').textContent = 'Actual ÷ priced below 1 means the straddle overpriced the move (sellers did well); above 1 means it underpriced it (buyers did well). A straddle is beaten about 42% of the time if it is priced fairly. Needs a few weeks of snapshots to mean much.';
+        <td>${priceTag(r.ratio ? 1 / r.ratio : null)}</td>
+        <td class="hide-sm">${pct0(r.exceeded)}</td><td class="hide-sm">${pct0(r.exceeded_normal_days)}</td></tr>`).join('') + '</tbody>';
+    $('#zRecordNote').textContent = 'Price ÷ move above 1: options at that time of day cost more than the moves they paid out (expensive, sellers did well). Below 1: cheap, buyers did well. A fairly priced straddle is beaten by the move about 42% of the time. Needs a few weeks of snapshots to mean much.';
   } else {
     $('#zRecord').innerHTML = '<tbody><tr><td class="muted l">No completed days of snapshots yet. They are taken every 15 minutes during market hours; the first results appear after the next close.</td></tr></tbody>';
     $('#zRecordNote').textContent = '';
@@ -861,7 +894,7 @@ function renderJTrades() {
     { key: 'conditions', sm: false, label: 'At entry', l: true, f: (t) => {
       const c = t.conditions || {};
       return [c.dte_bucket, String(c.time_bucket || '').replace(/^\d /, ''), c.vix1d != null ? `VIX1D ${c.vix1d.toFixed(1)}` : null,
-        c.straddle_ratio != null ? `straddle ${c.straddle_ratio.toFixed(2)}× typical` : null,
+        c.straddle_ratio != null ? `options ${c.straddle_ratio.toFixed(2)}× ${c.straddle_ratio > 1.15 ? 'expensive' : c.straddle_ratio < 0.85 ? 'cheap' : 'fair'}` : null,
         c.day_move != null ? `day ${fmt.pct(c.day_move)}` : null, c.event !== 'normal day' ? `⚑ ${c.event}` : null]
         .filter(Boolean).map((x) => `<span class="chip">${x}</span>`).join(''); } },
     { key: 'note', sm: false, label: 'Note', l: true, f: (t) => `<textarea class="note" data-id="${fmt.esc(t.id)}" rows="1" placeholder="why / lesson">${fmt.esc(t.note || '')}</textarea>` },
@@ -881,6 +914,8 @@ $('#jFilter').onchange = renderJTrades;
 setInterval(() => {
   if (!document.hidden && $('#tab-robinhood').classList.contains('active')) loadRobinhood();
 }, 60000);
+
+document.getElementById('glossary').innerHTML = GLOSSARY.map(([k, v]) => `<dt>${fmt.esc(k)}</dt><dd>${fmt.esc(v)}</dd>`).join('');
 
 // ---- Tabs & boot ----
 const TAB_KEY = 'stocks-analyzer-tab';

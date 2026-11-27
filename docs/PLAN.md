@@ -172,7 +172,7 @@ Tradier's API (official and real-time with Greeks, but needs a Tradier account).
 - [x] 0DTE verdict line, auto-refresh with stale warning, outlined market-vs-history gaps
 
 ### Next candidates
-- [ ] Phone alerts (ntfy/Pushover) for position flags and rich/cheap straddles
+- [ ] Phone alerts (ntfy/Pushover) for position flags and expensive/cheap options
 - [ ] End-of-day report
 - [ ] Rule testing on logged snapshots
 

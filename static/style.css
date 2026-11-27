@@ -69,7 +69,15 @@ td.itm { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .insight .weak { color: var(--muted); font-size: 11px; }
 details.csv-grading { margin-top: 20px; } details.csv-grading summary { cursor: pointer; color: var(--muted); }
 .verdict { font-size: 18px; font-weight: 600; padding: 12px 14px; border-radius: 10px; margin-bottom: 12px; border: 1px solid var(--border); background: var(--panel); }
-.verdict.rich { border-color: #e0a800; background: color-mix(in srgb, #e0a800 12%, var(--panel)); }
+.verdict.expensive { border-color: #e0a800; background: color-mix(in srgb, #e0a800 12%, var(--panel)); }
+.verdict .ratio { font-weight: 400; color: var(--muted); font-size: 15px; }
+.tag { border-radius: 10px; padding: 1px 8px; background: var(--chip); white-space: nowrap; }
+.tag.expensive { background: color-mix(in srgb, #e0a800 22%, var(--panel)); }
+.tag.cheap { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
+.k[data-tip] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+footer details { max-width: 760px; margin: 8px auto 0; text-align: left; }
+footer dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0; }
+footer dt { font-weight: 600; color: var(--text); }
 .verdict.cheap { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .verdict .sub { font-size: 13px; font-weight: 400; color: var(--muted); margin-top: 4px; }
 .flag { display: inline-block; border-radius: 10px; padding: 1px 8px; margin: 1px 4px 1px 0; font-size: 11px; background: var(--chip); }

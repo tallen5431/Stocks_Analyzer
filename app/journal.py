@@ -8,7 +8,7 @@ you entered them, and which conditions your trades actually work in.
    left open past expiry are settled at intrinsic value on the expiry close.
 3. entry_conditions(): time of day, days to expiry, event day, VIX1D level,
    how far the stock had moved that day, and (once snapshots exist) whether
-   the 0DTE straddle was rich or cheap vs the typical move from that time.
+   options were expensive or cheap (0DTE straddle vs the average move from that time).
 4. report(): results by each condition, plus plain-language "what's working".
 """
 from __future__ import annotations
@@ -31,7 +31,7 @@ state = {"synced_at": None, "error": None}
 
 DIMENSIONS = {
     "strategy": "Strategy", "direction": "Credit vs debit", "time_bucket": "Time of day",
-    "dte_bucket": "Days to expiry", "vix1d_bucket": "VIX1D at entry", "straddle_bucket": "Straddle at entry",
+    "dte_bucket": "Days to expiry", "vix1d_bucket": "VIX1D at entry", "straddle_bucket": "Option prices at entry",
     "day_trend": "Stock's move that day", "event": "Event day", "symbol": "Symbol", "weekday": "Weekday",
 }
 
@@ -308,8 +308,8 @@ def entry_conditions(trade: dict, ctx: _Context) -> dict:
                 if typical:
                     ratio = (s["straddle"] / s["spot"]) / typical
                     c["straddle_ratio"] = ratio
-                    c["straddle_bucket"] = ("rich (>1.15x typical)" if ratio > 1.15 else
-                                            "cheap (<0.85x typical)" if ratio < 0.85 else "fair")
+                    c["straddle_bucket"] = ("options expensive (over 1.15×)" if ratio > 1.15 else
+                                            "options cheap (under 0.85×)" if ratio < 0.85 else "options fairly priced")
     return c
 
 
