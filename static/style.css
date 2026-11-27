@@ -54,7 +54,7 @@ h3 { font-size: 14px; margin: 20px 0 8px; }
 td.atm { background: var(--chip); font-weight: 600; }
 td.itm { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 #coneChart { height: 320px; } #ivChart { height: 200px; }
-#plChart svg { width: 100%; height: 280px; display: block; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+#plChart svg { max-width: 100%; display: block; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 #plChart .axis { stroke: var(--border); } #plChart text { fill: var(--muted); font-size: 11px; }
 #stLegs select, #stLegs input { padding: 3px 6px; }
 .legend-dot { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin: 0 4px 0 10px; }
@@ -79,9 +79,11 @@ td.diff { outline: 2px solid #e0a800; outline-offset: -2px; }
 .stale { color: var(--down); font-weight: 600; }
 textarea.note { width: 100%; min-width: 180px; font: inherit; font-size: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
 @media (max-width: 700px) {
+  .hide-sm { display: none; }
   main { padding: 10px; }
   .insights { grid-template-columns: 1fr; }
   .cards { grid-template-columns: repeat(2, 1fr); }
   .verdict { font-size: 16px; }
   th, td { padding: 5px 6px; }
 }
+details.data-panel { margin-top: 16px; } details.data-panel > summary { cursor: pointer; color: var(--muted); padding: 6px 0; }

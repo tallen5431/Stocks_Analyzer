@@ -44,9 +44,9 @@ function renderTable(el, cols, data, sortState, onSort, onClick) {
     return (x > y ? 1 : x < y ? -1 : 0) * (sortState.desc ? -1 : 1);
   });
   el.innerHTML = `<thead><tr>${cols.map((c) =>
-    `<th data-k="${c.key}" class="${c.l ? 'l' : ''}">${c.label}${sortState.key === c.key ? (sortState.desc ? ' ▾' : ' ▴') : ''}</th>`).join('')}</tr></thead>
+    `<th data-k="${c.key}" class="${c.l ? 'l' : ''}${c.sm === false ? ' hide-sm' : ''}">${c.label}${sortState.key === c.key ? (sortState.desc ? ' ▾' : ' ▴') : ''}</th>`).join('')}</tr></thead>
     <tbody>${sorted.map((r, i) => `<tr data-i="${i}">${cols.map((c) =>
-      `<td class="${c.l ? 'l' : ''}">${c.f ? c.f(r) : fmt.esc(r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody>`;
+      `<td class="${c.l ? 'l' : ''}${c.sm === false ? ' hide-sm' : ''}">${c.f ? c.f(r) : fmt.esc(r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody>`;
   el.querySelectorAll('th').forEach((th) => th.onclick = () => {
     const k = th.dataset.k;
     onSort(sortState.key === k ? { key: k, desc: !sortState.desc } : { key: k, desc: true });
@@ -57,19 +57,19 @@ function renderTable(el, cols, data, sortState, onSort, onClick) {
 // ---- Screener ----
 const screenerCols = [
   { key: 'symbol', label: 'Symbol', f: (r) => `${watchlist.has(r.symbol) ? '<span class="star">★</span> ' : ''}<b>${fmt.esc(r.symbol)}</b>` },
-  { key: 'name', label: 'Name', l: true },
-  { key: 'sector', label: 'Sector', l: true },
+  { key: 'name', sm: false, label: 'Name', l: true },
+  { key: 'sector', sm: false, label: 'Sector', l: true },
   { key: 'price', label: 'Price', f: (r) => fmt.num(r.price) },
   { key: 'chg_1d', label: '1D', f: (r) => fmt.pct(r.chg_1d) },
-  { key: 'ret_1m', label: '1M', f: (r) => fmt.pct(r.ret_1m) },
+  { key: 'ret_1m', sm: false, label: '1M', f: (r) => fmt.pct(r.ret_1m) },
   { key: 'ret_3m', label: '3M', f: (r) => fmt.pct(r.ret_3m) },
-  { key: 'ret_ytd', label: 'YTD', f: (r) => fmt.pct(r.ret_ytd) },
+  { key: 'ret_ytd', sm: false, label: 'YTD', f: (r) => fmt.pct(r.ret_ytd) },
   { key: 'ret_1y', label: '1Y', f: (r) => fmt.pct(r.ret_1y) },
-  { key: 'rel_3m', label: 'vs SPY 3M', f: (r) => fmt.pct(r.rel_3m) },
+  { key: 'rel_3m', sm: false, label: 'vs SPY 3M', f: (r) => fmt.pct(r.rel_3m) },
   { key: 'rsi14', label: 'RSI', f: (r) => fmt.num(r.rsi14, 0) },
-  { key: 'off_high', label: 'Off 52w hi', f: (r) => fmt.pct(r.off_high) },
-  { key: 'vol_60d', label: 'Vol', f: (r) => fmt.num(r.vol_60d ? r.vol_60d * 100 : null, 0) + (r.vol_60d ? '%' : '') },
-  { key: 'signals', label: 'Signals', l: true, f: (r) => (r.signals || []).map((s) => `<span class="chip">${s}</span>`).join('') },
+  { key: 'off_high', sm: false, label: 'Off 52w hi', f: (r) => fmt.pct(r.off_high) },
+  { key: 'vol_60d', sm: false, label: 'Vol', f: (r) => fmt.num(r.vol_60d ? r.vol_60d * 100 : null, 0) + (r.vol_60d ? '%' : '') },
+  { key: 'signals', sm: false, label: 'Signals', l: true, f: (r) => (r.signals || []).map((s) => `<span class="chip">${s}</span>`).join('') },
 ];
 
 function renderScreener() {
@@ -109,12 +109,12 @@ const sectorCols = [
   { key: 'sector', label: 'Sector' },
   { key: 'count', label: 'Stocks' },
   { key: 'chg_1d', label: '1D (median)', f: (r) => fmt.pct(r.chg_1d) },
-  { key: 'ret_1w', label: '1W', f: (r) => fmt.pct(r.ret_1w) },
-  { key: 'ret_1m', label: '1M', f: (r) => fmt.pct(r.ret_1m) },
+  { key: 'ret_1w', sm: false, label: '1W', f: (r) => fmt.pct(r.ret_1w) },
+  { key: 'ret_1m', sm: false, label: '1M', f: (r) => fmt.pct(r.ret_1m) },
   { key: 'ret_3m', label: '3M', f: (r) => fmt.pct(r.ret_3m) },
-  { key: 'ret_ytd', label: 'YTD', f: (r) => fmt.pct(r.ret_ytd) },
+  { key: 'ret_ytd', sm: false, label: 'YTD', f: (r) => fmt.pct(r.ret_ytd) },
   { key: 'ret_1y', label: '1Y', f: (r) => fmt.pct(r.ret_1y) },
-  { key: 'pct_above_200d', label: '% above 200D', f: (r) => fmt.num(r.pct_above_200d * 100, 0) + '%' },
+  { key: 'pct_above_200d', sm: false, label: '% above 200D', f: (r) => fmt.num(r.pct_above_200d * 100, 0) + '%' },
 ];
 function renderSectors() {
   renderTable($('#sectors'), sectorCols, sectorData, sectorSort, (s) => { sectorSort = s; renderSectors(); },
@@ -126,15 +126,15 @@ async function loadSectors() { sectorData = await api('/api/sectors'); renderSec
 let pfSort = { key: 'value', desc: true }, pfData = null;
 const pfCols = [
   { key: 'symbol', label: 'Symbol', f: (r) => `<b>${fmt.esc(r.symbol)}</b>` },
-  { key: 'sector', label: 'Sector', l: true },
+  { key: 'sector', sm: false, label: 'Sector', l: true },
   { key: 'shares', label: 'Shares', f: (r) => fmt.num(r.shares, 4) },
-  { key: 'avg_cost', label: 'Avg cost', f: (r) => fmt.usd(r.avg_cost) },
+  { key: 'avg_cost', sm: false, label: 'Avg cost', f: (r) => fmt.usd(r.avg_cost) },
   { key: 'price', label: 'Price', f: (r) => fmt.usd(r.price) },
-  { key: 'chg_1d', label: '1D', f: (r) => fmt.pct(r.chg_1d) },
+  { key: 'chg_1d', sm: false, label: '1D', f: (r) => fmt.pct(r.chg_1d) },
   { key: 'value', label: 'Value', f: (r) => fmt.usd(r.value) },
   { key: 'pl', label: 'P/L', f: (r) => r.pl == null ? '—' : `<span class="${r.pl >= 0 ? 'up' : 'down'}">${fmt.usd(r.pl)}</span>` },
-  { key: 'pl_pct', label: 'P/L %', f: (r) => fmt.pct(r.pl_pct) },
-  { key: 'weight', label: 'Weight', f: (r) => r.weight == null ? '—' : (r.weight * 100).toFixed(1) + '%' },
+  { key: 'pl_pct', sm: false, label: 'P/L %', f: (r) => fmt.pct(r.pl_pct) },
+  { key: 'weight', sm: false, label: 'Weight', f: (r) => r.weight == null ? '—' : (r.weight * 100).toFixed(1) + '%' },
 ];
 const card = (k, v) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`;
 function renderPortfolio() {
@@ -216,22 +216,22 @@ const groupCols = [
   { key: 'win_rate', label: 'Win rate', f: (r) => pctPlain(r.win_rate) },
   { key: 'total_pl', label: 'Total P/L', f: (r) => money(r.total_pl) },
   { key: 'expectancy', label: 'Avg P/L per trade', f: (r) => money(r.expectancy) },
-  { key: 'avg_win', label: 'Avg win', f: (r) => money(r.avg_win) },
-  { key: 'avg_loss', label: 'Avg loss', f: (r) => money(r.avg_loss) },
-  { key: 'profit_factor', label: 'Profit factor', f: (r) => fmt.num(r.profit_factor) },
-  { key: 'largest_loss', label: 'Largest loss', f: (r) => money(r.largest_loss) },
+  { key: 'avg_win', sm: false, label: 'Avg win', f: (r) => money(r.avg_win) },
+  { key: 'avg_loss', sm: false, label: 'Avg loss', f: (r) => money(r.avg_loss) },
+  { key: 'profit_factor', sm: false, label: 'Profit factor', f: (r) => fmt.num(r.profit_factor) },
+  { key: 'largest_loss', sm: false, label: 'Largest loss', f: (r) => money(r.largest_loss) },
 ];
 const contract = (r) => `<b>${fmt.esc(r.underlying)}</b> ${fmt.esc(r.expiry)} ${fmt.num(r.strike)} ${fmt.esc(r.type)}`;
 const tripCols = [
   { key: 'close_date', label: 'Closed', f: (r) => fmt.esc(r.close_date) },
   { key: 'underlying', label: 'Contract', l: true, f: contract },
-  { key: 'side', label: 'Side', l: true },
-  { key: 'qty', label: 'Qty', f: (r) => fmt.num(r.qty, 0) },
-  { key: 'dte_at_open', label: 'DTE at open', f: (r) => r.dte_at_open ?? '—' },
-  { key: 'hold_days', label: 'Held (days)', f: (r) => r.hold_days ?? '—' },
-  { key: 'premium', label: 'Premium', f: (r) => fmt.usd(r.premium) },
+  { key: 'side', sm: false, label: 'Side', l: true },
+  { key: 'qty', sm: false, label: 'Qty', f: (r) => fmt.num(r.qty, 0) },
+  { key: 'dte_at_open', sm: false, label: 'DTE at open', f: (r) => r.dte_at_open ?? '—' },
+  { key: 'hold_days', sm: false, label: 'Held (days)', f: (r) => r.hold_days ?? '—' },
+  { key: 'premium', sm: false, label: 'Premium', f: (r) => fmt.usd(r.premium) },
   { key: 'pl', label: 'P/L', f: (r) => money(r.pl) },
-  { key: 'pl_pct', label: 'P/L % of premium', f: (r) => fmt.pct(r.pl_pct) },
+  { key: 'pl_pct', sm: false, label: 'P/L % of premium', f: (r) => fmt.pct(r.pl_pct) },
   { key: 'outcome', label: 'Outcome', l: true },
 ];
 const openCols = [
@@ -272,27 +272,27 @@ const flagHtml = (f) => {
 const rhOptCols = [
   { key: 'flags', label: 'Watch', l: true, f: (r) => (r.flags || []).map(flagHtml).join('') || '<span class="muted">—</span>' },
   { key: 'expiry', label: 'Contract', f: contract },
-  { key: 'distance_pct', label: 'Price vs strike', f: (r) => r.distance_pct == null ? '—' :
+  { key: 'distance_pct', sm: false, label: 'Price vs strike', f: (r) => r.distance_pct == null ? '—' :
     `${fmt.num(r.underlying_price)} <span class="muted">(${r.distance_pct > 0 ? 'strike ' + pct1(r.distance_pct) + ' above' : 'strike ' + pct1(-r.distance_pct) + ' below'})</span>` },
   { key: 'dte', label: 'DTE' },
   { key: 'side', label: 'Side', l: true },
   { key: 'qty', label: 'Qty', f: (r) => fmt.num(r.qty, 0) },
-  { key: 'avg_price', label: 'Avg price', f: (r) => fmt.num(r.avg_price) },
+  { key: 'avg_price', sm: false, label: 'Avg price', f: (r) => fmt.num(r.avg_price) },
   { key: 'mark', label: 'Mark', f: (r) => fmt.num(r.mark) },
   { key: 'pl', label: 'P/L', f: (r) => money(r.pl) },
-  { key: 'pl_pct', label: 'P/L %', f: (r) => fmt.pct(r.pl_pct) },
-  { key: 'implied_volatility', label: 'IV', f: (r) => pctPlain(r.implied_volatility) },
-  { key: 'delta', label: 'Delta', f: (r) => greek(r.delta) },
-  { key: 'theta', label: 'Theta/day', f: (r) => greek(r.theta, 3) },
+  { key: 'pl_pct', sm: false, label: 'P/L %', f: (r) => fmt.pct(r.pl_pct) },
+  { key: 'implied_volatility', sm: false, label: 'IV', f: (r) => pctPlain(r.implied_volatility) },
+  { key: 'delta', sm: false, label: 'Delta', f: (r) => greek(r.delta) },
+  { key: 'theta', sm: false, label: 'Theta/day', f: (r) => greek(r.theta, 3) },
 ];
 const rhStockCols = [
   { key: 'symbol', label: 'Symbol', f: (r) => `<b>${fmt.esc(r.symbol)}</b>` },
-  { key: 'name', label: 'Name', l: true },
+  { key: 'name', sm: false, label: 'Name', l: true },
   { key: 'shares', label: 'Shares', f: (r) => fmt.num(r.shares, 4) },
-  { key: 'avg_cost', label: 'Avg cost', f: (r) => fmt.usd(r.avg_cost) },
+  { key: 'avg_cost', sm: false, label: 'Avg cost', f: (r) => fmt.usd(r.avg_cost) },
   { key: 'price', label: 'Price', f: (r) => fmt.usd(r.price) },
-  { key: 'chg_1d', label: '1D', f: (r) => fmt.pct(r.chg_1d) },
-  { key: 'value', label: 'Value', f: (r) => fmt.usd(r.value) },
+  { key: 'chg_1d', sm: false, label: '1D', f: (r) => fmt.pct(r.chg_1d) },
+  { key: 'value', sm: false, label: 'Value', f: (r) => fmt.usd(r.value) },
   { key: 'pl', label: 'P/L', f: (r) => money(r.pl) },
 ];
 const LOGIN_HELP = `<p>To connect, open a terminal on the server, go to the Stocks_Analyzer folder
@@ -426,13 +426,13 @@ function renderOdds() {
   $('#oddsBasis').textContent = `history: ${o.history_windows} windows of ${o.trading_days} sessions over ${o.history_years ?? 0} years · IV from ${o.iv_source}`;
   const hp = (h, k) => h && h[k] != null ? pct0(h[k]) : '—';
   const dc = (x, k) => x.historical && x.historical[k] != null && Math.abs(x.implied[k] - x.historical[k]) >= 0.10 ? 'diff' : '';
-  $('#oddsTable').innerHTML = `<thead><tr><th class="l">Level</th><th>Price</th><th>Move</th>
+  $('#oddsTable').innerHTML = `<thead><tr><th class="l">Level</th><th>Price</th><th class="hide-sm">Move</th>
       <th>Finish above<br><span class="muted">market · history</span></th>
-      <th>Finish below<br><span class="muted">market · history</span></th>
+      <th class="hide-sm">Finish below<br><span class="muted">market · history</span></th>
       <th>Touch before expiry<br><span class="muted">market · history</span></th></tr></thead><tbody>` +
-    o.odds.map((x) => `<tr><td class="l">${fmt.esc(x.label)}</td><td>${fmt.num(x.target)}</td><td>${fmt.pct(x.distance)}</td>
+    o.odds.map((x) => `<tr><td class="l">${fmt.esc(x.label)}</td><td>${fmt.num(x.target)}</td><td class="hide-sm">${fmt.pct(x.distance)}</td>
       <td class="${dc(x, 'above')}">${pct0(x.implied.above)} · ${hp(x.historical, 'above')}</td>
-      <td class="${dc(x, 'below')}">${pct0(x.implied.below)} · ${hp(x.historical, 'below')}</td>
+      <td class="hide-sm ${dc(x, 'below')}">${pct0(x.implied.below)} · ${hp(x.historical, 'below')}</td>
       <td class="${dc(x, 'touch')}">${pct0(x.implied.touch)} · ${hp(x.historical, 'touch')}</td></tr>`).join('') + '</tbody>';
   drawCone();
 }
@@ -517,11 +517,11 @@ function renderStrategy(r) {
     card('Vega per IV point', g.vega == null ? '—' : money(g.vega));
   const o = r.outcomes, rules = r.rules;
   const row = (label, x) => x ? `<tr><td class="l">${label}</td><td>${pct0(x.chance_of_profit)}</td><td>${money(x.expected_pl)}</td>
-    <td>${x.avg_win == null ? '—' : money(x.avg_win)}</td><td>${x.avg_loss == null ? '—' : money(x.avg_loss)}</td>
-    <td>${x.p5 == null ? '—' : `${fmt.usd(x.p5)} to ${fmt.usd(x.p95)}`}</td><td>${x.days == null ? '—' : x.days}</td></tr>` : '';
+    <td class="hide-sm">${x.avg_win == null ? '—' : money(x.avg_win)}</td><td class="hide-sm">${x.avg_loss == null ? '—' : money(x.avg_loss)}</td>
+    <td class="hide-sm">${x.p5 == null ? '—' : `${fmt.usd(x.p5)} to ${fmt.usd(x.p95)}`}</td><td class="hide-sm">${x.days == null ? '—' : x.days}</td></tr>` : '';
   const wr = rules.with_rules;
   const ruleLabel = [rules.take_profit ? `take profit at ${pct0(rules.take_profit)}` : '', rules.stop_loss ? `stop at ${rules.stop_loss}× premium` : ''].filter(Boolean).join(', ');
-  $('#stOutcomes').innerHTML = `<thead><tr><th class="l">Scenario</th><th>Chance of profit</th><th>Average P/L</th><th>Avg win</th><th>Avg loss</th><th>Middle 90% of outcomes</th><th>Avg days held</th></tr></thead><tbody>` +
+  $('#stOutcomes').innerHTML = `<thead><tr><th class="l">Scenario</th><th>Chance of profit</th><th>Average P/L</th><th class="hide-sm">Avg win</th><th class="hide-sm">Avg loss</th><th class="hide-sm">Middle 90% of outcomes</th><th class="hide-sm">Avg days held</th></tr></thead><tbody>` +
     row('Hold to expiry · option market odds', { ...o.implied, days: r.dte }) +
     row(`Hold to expiry · history (${o.historical ? o.historical.windows : 0} windows)`, o.historical ? { ...o.historical, days: r.dte } : null) +
     (ruleLabel ? row(`With exits (${ruleLabel}) · simulated`, { ...wr, days: wr.avg_days_held.toFixed(1) }) : '') + '</tbody>';
@@ -533,8 +533,18 @@ function renderStrategy(r) {
   drawPL(r);
 }
 
+const axisUsd = (v) => (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
+
+function niceTicks(lo, hi, n = 5) {
+  const span = hi - lo || 1, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => span / x <= n) || 10 * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+
 function drawPL(r) {
-  const W = 900, H = 280, P = { l: 70, r: 16, t: 14, b: 30 };
+  const W = Math.max(320, Math.round($('#plChart').clientWidth || 900)), H = 280, P = { l: 70, r: 16, t: 14, b: 30 };
   const xs = r.curve.price, ys1 = r.curve.at_expiry, ys2 = r.curve.halfway;
   const ymin = Math.min(...ys1, ...ys2, 0), ymax = Math.max(...ys1, ...ys2, 0);
   const pad = (ymax - ymin) * 0.08 || 1;
@@ -542,15 +552,15 @@ function drawPL(r) {
   const Y = (v) => P.t + (ymax + pad - v) / (ymax - ymin + 2 * pad) * (H - P.t - P.b);
   const path = (ys) => ys.map((y, i) => `${i ? 'L' : 'M'}${X(xs[i]).toFixed(1)},${Y(y).toFixed(1)}`).join('');
   const em = odds.expected_move;
-  const ticks = 5, yt = [...Array(ticks + 1)].map((_, i) => ymin + (ymax - ymin) * i / ticks);
-  const xt = [...Array(6)].map((_, i) => xs[0] + (xs[xs.length - 1] - xs[0]) * i / 5);
+  const yt = niceTicks(ymin, ymax, 5);
+  const xt = niceTicks(xs[0], xs[xs.length - 1], W < 500 ? 4 : 7);
   const up = getComputedStyle(document.documentElement).getPropertyValue('--up');
   const down = getComputedStyle(document.documentElement).getPropertyValue('--down');
-  $('#plChart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+  $('#plChart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
     <defs><clipPath id="above"><rect x="0" y="0" width="${W}" height="${Y(0)}"/></clipPath>
       <clipPath id="below"><rect x="0" y="${Y(0)}" width="${W}" height="${H}"/></clipPath></defs>
     <rect x="${X(Math.max(em.low, xs[0]))}" y="${P.t}" width="${Math.max(0, X(Math.min(em.high, xs[xs.length - 1])) - X(Math.max(em.low, xs[0])))}" height="${H - P.t - P.b}" fill="currentColor" opacity="0.05"/>
-    ${yt.map((v) => `<line class="axis" x1="${P.l}" x2="${W - P.r}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${P.l - 6}" y="${Y(v) + 4}" text-anchor="end">${fmt.usd(v)}</text>`).join('')}
+    ${yt.map((v) => `<line class="axis" x1="${P.l}" x2="${W - P.r}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${P.l - 6}" y="${Y(v) + 4}" text-anchor="end">${axisUsd(v)}</text>`).join('')}
     ${xt.map((v) => `<text x="${X(v)}" y="${H - 10}" text-anchor="middle">${v.toFixed(0)}</text>`).join('')}
     <line x1="${P.l}" x2="${W - P.r}" y1="${Y(0)}" y2="${Y(0)}" stroke="currentColor" opacity="0.4"/>
     <line x1="${X(r.spot)}" x2="${X(r.spot)}" y1="${P.t}" y2="${H - P.b}" stroke="#2f6fed" stroke-dasharray="3 3"/>
@@ -564,7 +574,7 @@ function drawPL(r) {
 async function loadIvHistory(sym) {
   const d = await api(`/api/iv/${encodeURIComponent(sym)}`);
   const rows = d.rows;
-  $('#ivNote').textContent = rows.length ? `${rows.length} day${rows.length > 1 ? 's' : ''} logged` : 'nothing logged yet for this symbol; it is added automatically if it is on your watchlist or in your holdings';
+  $('#ivNote').textContent = rows.length ? `${rows.length} day${rows.length > 1 ? 's' : ''} logged` : 'nothing logged yet for this symbol. SPY, QQQ, IWM, your watchlist and holdings are logged daily at 3:45pm ET; add other symbols to your watchlist.';
   const el = $('#ivChart');
   if (el._chart) { el._chart.remove(); el._chart = null; }
   if (!rows.length || !window.LightweightCharts) { el.style.height = '0'; return; }
@@ -658,11 +668,11 @@ function renderZ() {
   const hp = (x, k) => x && x[k] != null ? pct0(x[k]) : '—';
   const dc = (x, k) => x.implied && x.historical && x.implied[k] != null && x.historical[k] != null &&
     Math.abs(x.implied[k] - x.historical[k]) >= 0.10 ? 'diff' : '';
-  $('#zOdds').innerHTML = `<thead><tr><th class="l">Level</th><th>Price</th><th>Move</th>
-      <th>Close above<br><span class="muted">market · history</span></th><th>Close below<br><span class="muted">market · history</span></th>
+  $('#zOdds').innerHTML = `<thead><tr><th class="l">Level</th><th>Price</th><th class="hide-sm">Move</th>
+      <th>Close above<br><span class="muted">market · history</span></th><th class="hide-sm">Close below<br><span class="muted">market · history</span></th>
       <th>Touch before close<br><span class="muted">market · history</span></th></tr></thead><tbody>` +
-    d.odds.map((x) => `<tr><td class="l">${fmt.esc(x.label)}</td><td>${fmt.num(x.target)}</td><td>${fmt.pct(x.distance)}</td>
-      <td class="${dc(x, 'above')}">${hp(x.implied, 'above')} · ${hp(x.historical, 'above')}</td><td class="${dc(x, 'below')}">${hp(x.implied, 'below')} · ${hp(x.historical, 'below')}</td>
+    d.odds.map((x) => `<tr><td class="l">${fmt.esc(x.label)}</td><td>${fmt.num(x.target)}</td><td class="hide-sm"><span class="${x.distance >= 0 ? 'up' : 'down'}">${x.distance >= 0 ? '+' : ''}${pctA(x.distance)}</span></td>
+      <td class="${dc(x, 'above')}">${hp(x.implied, 'above')} · ${hp(x.historical, 'above')}</td><td class="hide-sm ${dc(x, 'below')}">${hp(x.implied, 'below')} · ${hp(x.historical, 'below')}</td>
       <td class="${dc(x, 'touch')}">${hp(x.implied, 'touch')} · ${hp(x.historical, 'touch')}</td></tr>`).join('') + '</tbody>';
   if (d.record.length) {
     $('#zRecord').innerHTML = `<thead><tr><th class="l">Time (ET)</th><th>Days</th><th>Avg priced move</th><th>Avg actual move</th>
@@ -696,6 +706,8 @@ function drawZChart() {
 }
 
 function renderCollector(st) {
+  // Problems shouldn't hide behind the fold: open the section when there are errors.
+  if (st.errors.length) document.querySelector('details.data-panel').open = true;
   const bars = st.stats.bars.filter((b) => zCfg.symbols.includes(b.symbol));
   const days = (sym, iv) => (bars.find((b) => b.symbol === sym && b.interval === iv) || {}).days || 0;
   const snaps = st.stats.snapshots;
@@ -818,10 +830,10 @@ function renderJBy() {
   const cols = [
     { key: 'group', label: d0(jData.dimensions[$('#jDim').value]), f: (r) => fmt.esc(String(r.group).replace(/^\d /, '')) },
     { key: 'trades', label: 'Trades' }, { key: 'win_rate', label: 'Win rate', f: (r) => pct0(r.win_rate) },
-    { key: 'avg_pl', label: 'Avg P/L', f: (r) => money(r.avg_pl) }, { key: 'total_pl', label: 'Total', f: (r) => money(r.total_pl) },
-    { key: 'avg_win', label: 'Avg win', f: (r) => r.avg_win == null ? '—' : money(r.avg_win) },
-    { key: 'avg_loss', label: 'Avg loss', f: (r) => r.avg_loss == null ? '—' : money(r.avg_loss) },
-    { key: 'profit_factor', label: 'Profit factor', f: (r) => fmt.num(r.profit_factor) },
+    { key: 'avg_pl', label: 'Avg P/L', f: (r) => money(r.avg_pl) }, { key: 'total_pl', sm: false, label: 'Total', f: (r) => money(r.total_pl) },
+    { key: 'avg_win', sm: false, label: 'Avg win', f: (r) => r.avg_win == null ? '—' : money(r.avg_win) },
+    { key: 'avg_loss', sm: false, label: 'Avg loss', f: (r) => r.avg_loss == null ? '—' : money(r.avg_loss) },
+    { key: 'profit_factor', sm: false, label: 'Profit factor', f: (r) => fmt.num(r.profit_factor) },
     { key: 'reliable', label: 'Reliable?', f: (r) => r.trades < 5 ? '<span class="muted">too few</span>' : r.reliable ? 'yes' : '<span class="muted">could be chance</span>' },
   ];
   renderTable($('#jBy'), cols, jData.by[$('#jDim').value] || [], jSortBy, (s) => { jSortBy = s; renderJBy(); });
@@ -839,17 +851,17 @@ function renderJTrades() {
   const cols = [
     { key: 'open_time', label: 'Opened', f: (t) => timeShort(t.open_time) },
     { key: 'symbol', label: 'Trade', l: true, f: (t) => `<b>${fmt.esc(t.symbol)}</b> ${fmt.esc(t.strategy)}<br><span class="muted">${legsText(t)} · exp ${t.expiry.slice(5)}</span>` },
-    { key: 'premium', label: 'Premium', f: (t) => `${fmt.usd(t.premium)} <span class="muted">${t.direction}</span>` },
+    { key: 'premium', sm: false, label: 'Premium', f: (t) => `${fmt.usd(t.premium)} <span class="muted">${t.direction}</span>` },
     { key: 'pl', label: 'P/L', f: (t) => t.pl == null ? `<span class="muted">${t.status}</span>` : `${money(t.pl)}<br><span class="muted">${fmt.pct(t.pl_pct)}</span>` },
-    { key: 'hold_minutes', label: 'Held', f: (t) => holdFmt(t.hold_minutes) },
-    { key: 'outcome', label: 'Outcome', l: true },
-    { key: 'conditions', label: 'At entry', l: true, f: (t) => {
+    { key: 'hold_minutes', sm: false, label: 'Held', f: (t) => holdFmt(t.hold_minutes) },
+    { key: 'outcome', sm: false, label: 'Outcome', l: true },
+    { key: 'conditions', sm: false, label: 'At entry', l: true, f: (t) => {
       const c = t.conditions || {};
       return [c.dte_bucket, String(c.time_bucket || '').replace(/^\d /, ''), c.vix1d != null ? `VIX1D ${c.vix1d.toFixed(1)}` : null,
         c.straddle_ratio != null ? `straddle ${c.straddle_ratio.toFixed(2)}× typical` : null,
         c.day_move != null ? `day ${fmt.pct(c.day_move)}` : null, c.event !== 'normal day' ? `⚑ ${c.event}` : null]
         .filter(Boolean).map((x) => `<span class="chip">${x}</span>`).join(''); } },
-    { key: 'note', label: 'Note', l: true, f: (t) => `<textarea class="note" data-id="${fmt.esc(t.id)}" rows="1" placeholder="why / lesson">${fmt.esc(t.note || '')}</textarea>` },
+    { key: 'note', sm: false, label: 'Note', l: true, f: (t) => `<textarea class="note" data-id="${fmt.esc(t.id)}" rows="1" placeholder="why / lesson">${fmt.esc(t.note || '')}</textarea>` },
   ];
   renderTable($('#jTrades'), cols, rows.slice(0, 300), jTradeSort, (s) => { jTradeSort = s; renderJTrades(); });
   $('#jTrades').querySelectorAll('textarea.note').forEach((ta) => {

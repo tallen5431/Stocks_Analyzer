@@ -56,7 +56,7 @@
     <section id="tab-zerodte" class="tab">
       <div class="filters">
         <select id="zSym"></select>
-        <label>As of <input id="zAt" type="time" min="09:30" max="15:59" step="300"></label>
+        <label title="Leave blank for live data, or pick a past time of day to study it">As of <span class="hint">(blank = live)</span> <input id="zAt" type="time" min="09:30" max="15:59" step="300"></label>
         <select id="zDays">
           <option value="all">All days</option>
           <option value="normal">Normal days only (no events)</option>
@@ -82,8 +82,11 @@
         <div class="table-wrap"><table id="zRecord"></table></div>
         <p class="hint" id="zRecordNote"></p>
       </div>
-      <div class="notice" id="zCollector"></div>
-      <div class="notice" id="zEvents"></div>
+      <details class="data-panel">
+        <summary>Data collection &amp; event days</summary>
+        <div class="notice" id="zCollector"></div>
+        <div class="notice" id="zEvents"></div>
+      </details>
     </section>
 
     <section id="tab-odds" class="tab">
