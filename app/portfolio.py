@@ -130,7 +130,7 @@ def valuate(portfolio: dict, quotes: dict[str, dict]) -> dict:
             total_value += value
             total_cost += cost
         rows.append({
-            **h, "name": q.get("name"), "sector": q.get("sector") or "Other / not in S&P 500",
+            **h, "name": q.get("name"), "sector": q.get("sector") or "ETFs & non-S&P 500",
             "price": price, "chg_1d": q.get("chg_1d"), "value": value, "cost": cost,
             "pl": value - cost if value is not None else None,
             "pl_pct": (value / cost - 1) if value is not None and cost else None,

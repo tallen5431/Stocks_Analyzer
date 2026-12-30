@@ -14,6 +14,12 @@ h1 { font-size: 18px; margin: 0 12px 0 0; }
 nav { display: flex; gap: 4px; }
 .status { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
 nav { overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+@media (max-width: 700px) {
+  header { gap: 8px; padding: 10px 12px; }
+  h1 { font-size: 16px; }
+  /* fade at the right edge: more tabs if you scroll */
+  nav { -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); mask-image: linear-gradient(to right, #000 85%, transparent); padding-right: 24px; }
+}
 nav button { white-space: nowrap; }
 button { font: inherit; border: 1px solid var(--border); background: var(--panel); color: var(--text);
          padding: 6px 12px; border-radius: 6px; cursor: pointer; }
@@ -82,6 +88,16 @@ details.csv-grading { margin-top: 20px; } details.csv-grading summary { cursor: 
 .tag.cheap { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
 .k[data-tip] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 footer details { max-width: 760px; margin: 8px auto 0; text-align: left; }
+footer details > summary { text-align: center; cursor: pointer; }
+.pill { font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.pill .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: 0; }
+.pill.open .dot { background: var(--up); box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 25%, transparent); }
+.controls-more > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 6px 4px; }
+.controls-more[open] > summary { margin-bottom: 6px; }
+.verdict details.why { font-size: 13px; font-weight: 400; color: var(--muted); margin-top: 6px; }
+.verdict details.why > summary { cursor: pointer; }
+.verdict .sub b { color: var(--text); }
+.card .cs { font-size: 12px; font-weight: 400; color: var(--muted); margin-top: 2px; }
 footer dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0; }
 footer dt { font-weight: 600; color: var(--text); }
 .verdict.cheap { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
@@ -89,7 +105,7 @@ footer dt { font-weight: 600; color: var(--text); }
 .flag { display: inline-block; border-radius: 10px; padding: 1px 8px; margin: 1px 4px 1px 0; font-size: 11px; background: var(--chip); }
 .flag.warn { background: color-mix(in srgb, var(--down) 18%, var(--panel)); color: var(--down); }
 .flag.good { background: color-mix(in srgb, var(--up) 18%, var(--panel)); color: var(--up); }
-td.diff { outline: 2px solid #e0a800; outline-offset: -2px; }
+td.diff { background: color-mix(in srgb, #e0a800 16%, var(--panel)); font-weight: 600; }
 .stale { color: var(--down); font-weight: 600; }
 textarea.note { width: 100%; min-width: 180px; font: inherit; font-size: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
 @media (max-width: 700px) {

@@ -127,7 +127,7 @@ let pfSort = { key: 'value', desc: true }, pfData = null;
 const pfCols = [
   { key: 'symbol', label: 'Symbol', f: (r) => `<b>${fmt.esc(r.symbol)}</b>` },
   { key: 'sector', sm: false, label: 'Sector', l: true },
-  { key: 'shares', label: 'Shares', f: (r) => fmt.num(r.shares, 4) },
+  { key: 'shares', label: 'Shares', f: (r) => sharesFmt(r.shares) },
   { key: 'avg_cost', sm: false, label: 'Avg cost', f: (r) => fmt.usd(r.avg_cost) },
   { key: 'price', label: 'Price', f: (r) => fmt.usd(r.price) },
   { key: 'chg_1d', sm: false, label: '1D', f: (r) => fmt.pct(r.chg_1d) },
@@ -366,7 +366,7 @@ const rhOptCols = [
 const rhStockCols = [
   { key: 'symbol', label: 'Symbol', f: (r) => `<b>${fmt.esc(r.symbol)}</b>` },
   { key: 'name', sm: false, label: 'Name', l: true },
-  { key: 'shares', label: 'Shares', f: (r) => fmt.num(r.shares, 4) },
+  { key: 'shares', label: 'Shares', f: (r) => sharesFmt(r.shares) },
   { key: 'avg_cost', sm: false, label: 'Avg cost', f: (r) => fmt.usd(r.avg_cost) },
   { key: 'price', label: 'Price', f: (r) => fmt.usd(r.price) },
   { key: 'chg_1d', sm: false, label: '1D', f: (r) => fmt.pct(r.chg_1d) },
@@ -377,7 +377,8 @@ const LOGIN_HELP = `<p>To connect, open a terminal on the server, go to the Stoc
   (inside the manager's <code>projects/</code> folder), and run:</p>
   <p><code>.venv/bin/python -m app.rh_login</code></p>
   <p class="muted">Enter your Robinhood login there and approve the push notification in the Robinhood app.
-  Your password is never stored, and this app has no code that can place trades. Then reload this tab.</p>`;
+  Your password is never stored, and this app has no code that can place trades.</p>
+  <button id="rhRetry">Check again</button>`;
 async function loadRobinhood() {
   const st = await api('/api/robinhood/status');
   const body = $('#rhBody');
@@ -386,6 +387,7 @@ async function loadRobinhood() {
     const why = st.reason === 'expired' ? '<p><b>Your Robinhood session expired.</b></p>'
       : st.reason === 'error' ? `<p><b>${fmt.esc(st.error)}</b></p>` : '<p><b>Not connected to Robinhood.</b></p>';
     $('#rhStatus').innerHTML = why + LOGIN_HELP;
+    $('#rhRetry').onclick = loadRobinhood;
     return;
   }
   $('#rhStatus').innerHTML = `Connected to Robinhood (read-only use). Session expires in ${st.expires_in_hours} h.
@@ -451,6 +453,7 @@ let odds = null, oddsTargets = [], oddsChain = null, legs = [], oddsCharts = [];
 const pct0 = (v) => v == null ? '—' : (v * 100).toFixed(0) + '%';
 const pct1 = (v) => v == null ? '—' : (v * 100).toFixed(1) + '%';
 // Small moves (0DTE) need two decimals or different numbers read the same.
+const sharesFmt = (v) => v == null ? '—' : (+v).toLocaleString(undefined, { maximumFractionDigits: 4 });
 const pctA = (v) => v == null ? '—' : (v * 100).toFixed(Math.abs(v) < 0.01 ? 2 : 1) + '%';
 const chartOpts = () => {
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
@@ -731,39 +734,37 @@ function zVerdict(d) {
   if (!f || !f.straddle || !h.count) return { cls: '', text: 'Not enough data for a verdict yet.', sub: '' };
   // Price vs value: the straddle's cost compared with the average move it has had to pay for.
   const ratio = f.pct / h.mean_abs;
-  const move$ = h.mean_abs * d.spot;
-  let cls = '', label;
-  if (ratio > 1.15) { cls = 'expensive'; label = 'Options look EXPENSIVE'; }
-  else if (ratio < 0.85) { cls = 'cheap'; label = 'Options look CHEAP'; }
+  let cls = '', label, who = '';
+  if (ratio > 1.15) { cls = 'expensive'; label = 'Options look EXPENSIVE'; who = 'favors selling premium'; }
+  else if (ratio < 0.85) { cls = 'cheap'; label = 'Options look CHEAP'; who = 'favors buying options'; }
   else label = 'Options look FAIRLY PRICED';
   const text = `${label} <span class="ratio">${ratio.toFixed(2)}×</span>`;
-  const detail = `The ${f.dte}DTE straddle costs <b>${fmt.usd(f.straddle)}</b> (±${pctA(f.pct)}); ` +
-    `${fmt.esc(d.symbol)}'s average move from ${d.at} to the close has been <b>${fmt.usd(move$)}</b> (${pctA(h.mean_abs)}) over ${h.count} days.`;
-  const who = cls === 'expensive' ? 'Expensive favors selling premium (credit spreads, iron condors).'
-    : cls === 'cheap' ? 'Cheap favors buying options (long calls/puts, debit spreads).' : '';
-  const v1 = (d.vix || {})['^VIX1D'];
+  const sub = `Straddle <b>${fmt.usd(f.straddle)}</b> vs average move <b>${fmt.usd(h.mean_abs * d.spot)}</b> ` +
+    `from ${d.at} to the close${who ? ` · ${who}` : ''}`;
   const beat = d.straddle_exceeded_hist;
-  const sub = [detail, who,
-    beat != null ? `The move was bigger than the straddle on ${pct0(beat)} of days (about 42% when fairly priced).` : '',
-    v1 ? `VIX1D ${v1.value.toFixed(1)}, higher than ${pct0(v1.percentile_1y)} of the past year.` : '',
-    d.today_event ? `⚑ ${fmt.esc(d.today_event)} today.` : ''].filter(Boolean).join(' ');
-  return { cls, text, sub };
+  const why = `The ${f.dte}DTE straddle (±${pctA(f.pct)}) is what the market charges for a move either way; ` +
+    `${fmt.esc(d.symbol)}'s average move from ${d.at} to the close has been ±${pctA(h.mean_abs)} over ${h.count} days. ` +
+    (beat != null ? `The move was bigger than the straddle on ${pct0(beat)} of those days (about 42% when fairly priced). ` : '') +
+    (cls === 'expensive' ? 'Expensive suits credit spreads and iron condors.' : cls === 'cheap' ? 'Cheap suits long calls/puts and debit spreads.' : '');
+  return { cls, text, sub, why };
 }
 
 function renderZ() {
   const d = zData, f = d.front, h = d.history, v = d.vix || {};
   const verdict = zVerdict(d);
-  $('#zEvent').innerHTML = `<div class="verdict ${verdict.cls}">${verdict.text}<div class="sub">${verdict.sub}</div></div>` +
+  $('#zEvent').innerHTML = `<div class="verdict ${verdict.cls}">${verdict.text}<div class="sub">${verdict.sub}</div>` +
+    (verdict.why ? `<details class="why"><summary>Why</summary>${verdict.why}</details>` : '') + `</div>` +
     (d.today_event ? `<div class="event-banner"><b>Event day: ${fmt.esc(d.today_event)}.</b> Moves are usually bigger than on normal days; compare with "Event days only".</div>` : '');
   const vixCard = () => v['^VIX1D'] ? card('VIX1D · VIX9D · VIX',
     ['^VIX1D', '^VIX9D', '^VIX'].map((k) => v[k] ? v[k].value.toFixed(1) : '—').join(' · ') +
     (v.term && v.term !== 'normal' ? ' <span class="down">inverted</span>' : '')) : '';
-  const others = d.live.filter((x) => (!f || x.expiry !== f.expiry) && x.straddle).map((x) =>
-    card(`${x.dte}DTE straddle (${x.expiry.slice(5)})`, `±${fmt.usd(x.straddle)} <span class="muted">(${pct1(x.pct)})</span>`)).join('');
-  $('#zCards').innerHTML = card(`${fmt.esc(d.symbol)} price`, fmt.usd(d.spot)) +
-    card('As of', `${d.at} ET <span class="muted">(${Math.floor(d.minutes_left / 60)}h ${d.minutes_left % 60}m left)</span>`) +
+  const later = d.live.filter((x) => (!f || x.expiry !== f.expiry) && x.straddle);
+  const others = later.length ? card('Later expiries (straddle)', later.map((x) =>
+    `${x.dte}DTE ±${fmt.usd(x.straddle)} <span class="muted">(${pctA(x.pct)})</span>`).join('<br>')) : '';
+  $('#zCards').innerHTML = card(`${fmt.esc(d.symbol)} price`,
+      `${fmt.usd(d.spot)}<div class="cs">${d.at} ET · ${Math.floor(d.minutes_left / 60)}h ${d.minutes_left % 60}m left</div>`) +
     (f ? card(`${f.dte}DTE straddle (priced in)`, `±${fmt.usd(f.straddle)} <span class="muted">(${pctA(f.pct)})</span>`) : card('0DTE straddle', '—')) +
-    card('Average move to close', h.count ? `±${fmt.usd(h.mean_abs * d.spot)} <span class="muted">(${pctA(h.mean_abs)} average) · 80% of days under ${pctA(h.p80_abs)}</span>` : '<span class="muted">no bars yet</span>') +
+    card('Average move to close', h.count ? `±${fmt.usd(h.mean_abs * d.spot)} <span class="muted">(${pctA(h.mean_abs)})</span><div class="cs">80% of days under ${pctA(h.p80_abs)}</div>` : '<span class="muted">no bars yet</span>') +
     card('Move bigger than straddle', d.straddle_exceeded_hist == null ? '—' : `${pct0(d.straddle_exceeded_hist)} <span class="muted">of ${h.count} days</span>`) +
     others + vixCard();
   const filt = { all: 'all days', normal: 'normal days', events: 'event days' }[d.days_filter];
@@ -1008,6 +1009,30 @@ setInterval(() => {
 
 document.getElementById('glossary').innerHTML = GLOSSARY.map(([k, v]) => `<dt>${fmt.esc(k)}</dt><dd>${fmt.esc(v)}</dd>`).join('');
 
+// ---- Header status: market open/closed, data source ----
+async function updateStatus() {
+  try {
+    const h = await api('/api/health');
+    const src = { robinhood: 'Robinhood (live)', yfinance: 'Yahoo (delayed ~15 min)', demo: 'demo data' }[h.source] || h.source;
+    const pill = $('#statusPill');
+    pill.className = `pill ${h.market_open ? 'open' : 'closed'}`;
+    pill.innerHTML = `<span class="dot"></span>${h.market_open ? 'Market open' : 'Market closed'} · ${fmt.esc(src)}`;
+  } catch { /* signed out or offline: leave as is */ }
+}
+setInterval(() => { if (!document.hidden) updateStatus(); }, 60000);
+
+// Keyboard: 1-7 switch tabs, R refreshes the current tab (desktop convenience).
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || /input|select|textarea/i.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
+  const tabs = [...document.querySelectorAll('nav button')];
+  if (/^[1-9]$/.test(e.key) && tabs[+e.key - 1]) { tabs[+e.key - 1].click(); return; }
+  if (e.key === 'r' || e.key === 'R') {
+    const active = document.querySelector('nav button.active');
+    if (active) switchTab(active.dataset.tab);
+  }
+});
+document.querySelectorAll('nav button').forEach((b, i) => { b.title = `${b.textContent} (${i + 1})`; });
+
 // ---- Tabs & boot ----
 const TAB_KEY = 'stocks-analyzer-tab';
 function switchTab(name) {
@@ -1046,4 +1071,5 @@ $('#signin').addEventListener('cancel', (e) => e.preventDefault()); // can't dis
   let last = 'zerodte';
   try { last = localStorage.getItem(TAB_KEY) || 'zerodte'; } catch { /* ignore */ }
   switchTab(last);
+  updateStatus();
 })();

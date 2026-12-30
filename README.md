@@ -58,6 +58,13 @@ STOCKS_DATA_PROVIDER=demo ./Start.sh         # synthetic offline data (no intern
 | **Positions** | Optional live, read-only Robinhood connection, refreshed every minute: option positions with plain-language flags (short strike breached, price near short strike, 50%+ of max profit, expires today, long down 50%), distance to strike, live P/L, IV and Greeks; stock positions; plus an option chain viewer (bid/ask, spread %, IV, delta, theta, open interest, chance of profit, and the expected move). |
 | **Detail** (click any row) | Candlestick chart with SMA 50/200 and an RSI panel, **speed and acceleration** panels (the 1st and 2nd derivative of price over a 5/10/20/50-day window, with a plain-language reading such as "rising but slowing"), key stats, and a watchlist toggle. |
 
+### Getting around
+
+- The badge next to the title shows whether the market is open and where live data comes
+  from (Robinhood live, Yahoo ~15 min delayed, or demo).
+- Keyboard (desktop): **1–7** switch tabs, **R** refreshes the current tab.
+- The app reopens on the tab you used last.
+
 ### Getting your Robinhood data
 
 In the Robinhood app or website: **Account → Reports and statements → Reports →

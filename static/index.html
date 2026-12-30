@@ -10,6 +10,7 @@
 <body>
   <header>
     <h1>Stocks Analyzer</h1>
+    <span id="statusPill" class="pill" title="Market state and where live data comes from">…</span>
     <nav>
       <button data-tab="zerodte">0DTE</button>
       <button data-tab="robinhood">Positions</button>
@@ -55,16 +56,21 @@
     </section>
     <section id="tab-zerodte" class="tab">
       <div class="filters">
-        <select id="zSym"></select>
-        <label title="Leave blank for live data, or pick a past time of day to study it">As of <span class="hint">(blank = live)</span> <input id="zAt" type="time" min="09:35" max="15:55" step="300"></label>
-        <select id="zDays">
-          <option value="all">All days</option>
-          <option value="normal">Normal days only (no events)</option>
-          <option value="events">Event days only</option>
-        </select>
-        <button id="zLoad">Load</button>
-        <label><input type="checkbox" id="zAuto"> Auto-refresh (1 min)</label>
+        <select id="zSym" title="Symbol"></select>
+        <button id="zLoad" title="Refresh now (R)">↻ Refresh</button>
         <span id="zInfo" class="hint"></span>
+        <details class="controls-more">
+          <summary>Options</summary>
+          <div class="filters">
+            <label title="Leave blank for live data, or pick a past time of day to study it">As of <span class="hint">(blank = live)</span> <input id="zAt" type="time" min="09:35" max="15:55" step="300"></label>
+            <select id="zDays">
+              <option value="all">All days</option>
+              <option value="normal">Normal days only (no events)</option>
+              <option value="events">Event days only</option>
+            </select>
+            <label><input type="checkbox" id="zAuto"> Auto-refresh (1 min)</label>
+          </div>
+        </details>
       </div>
       <div id="zBody" hidden>
         <div id="zEvent"></div>

@@ -67,8 +67,13 @@ def auth_check():
 
 @app.get("/api/health")
 def health():
+    from datetime import datetime
     snap = screener.get_snapshot()
-    return {"ok": True, "provider": config.DATA_PROVIDER,
+    now = datetime.now(pr.ET)
+    hm = now.strftime("%H:%M")
+    market_open = now.weekday() < 5 and "09:30" <= hm < "16:00" and not events.is_market_holiday(now.date())
+    return {"ok": True, "provider": config.DATA_PROVIDER, "source": options_data.source(),
+            "market_open": market_open, "et_time": hm,
             "snapshot_updated_at": snap.get("updated_at"), "rows": len(snap.get("rows", []))}
 
 

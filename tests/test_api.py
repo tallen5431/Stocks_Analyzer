@@ -192,3 +192,11 @@ def test_speed_and_acceleration_endpoints(client):
     assert z["trend"]["unit"] == "%/hour" and z["trend"]["speed"] and z["chart"]
     assert z["trend"]["speed"][-1]["time"] == z["chart"][-1]["time"]   # same time axis as the price
     assert client.get("/api/zerodte/SPY?trend_window=7").status_code == 400
+
+
+def test_health_reports_market_state_and_source(client):
+    h = client.get("/api/health").json()
+    assert h["source"] == "demo" and isinstance(h["market_open"], bool) and len(h["et_time"]) == 5
+    from datetime import date
+    from app import events
+    assert events.is_market_holiday(date(2026, 12, 25)) and not events.is_market_holiday(date(2026, 12, 30))
