@@ -62,7 +62,11 @@ STOCKS_DATA_PROVIDER=demo ./Start.sh         # synthetic offline data (no intern
 
 - The badge next to the title shows whether the market is open and where live data comes
   from (Robinhood live, Yahoo ~15 min delayed, or demo).
-- Keyboard (desktop): **1–7** switch tabs, **R** refreshes the current tab.
+- When something needs attention (an expiring or expired Robinhood session, a stalled
+  collector, missed bars, low disk space, outdated event dates, package versions that differ
+  from the tested ones) the badge turns amber or red; click it for the **Status** tab, which
+  lists every check with what to do about it.
+- Keyboard (desktop): **1–8** switch tabs, **R** refreshes the current tab.
 - The app reopens on the tab you used last.
 
 ### Getting your Robinhood data
@@ -134,8 +138,9 @@ What to know:
   safety comes from the app: its Robinhood client can only send GET requests (plus
   the token-renewal call), and a test fails if any order-placing, cancel or transfer
   code appears in the app. The journal reads your order *history* with GET only.
-- Sessions last about a day. The app tries to renew automatically using the refresh
-  token; if that fails, run `app.rh_login` again.
+- Sessions have lasted about 10 days. During the last day the app tries to renew the
+  session automatically (hourly); the badge warns from two days out, and says so if renewal
+  failed. If it expires, live quotes fall back to Yahoo (delayed) until you run `app.rh_login`.
 - This is unofficial: Robinhood can change its API or login at any time. Requests are
   cached (30–60 seconds) to keep the volume low.
 
@@ -159,6 +164,14 @@ What to know:
   where traffic is private, and don't port-forward it.
 - Everything personal (portfolio, Robinhood session, app token) lives in `data/`,
   which is git-ignored and survives manager updates.
+
+## Package versions
+
+`requirements.txt` pins the app's direct dependencies and `requirements.lock` pins every
+package, at versions tested together. `Start.sh` installs from the lock file (falling back to
+`requirements.txt` if it can't), so a restart never pulls in a surprise upgrade of Yahoo's or
+Robinhood's libraries. To upgrade: change a pin, run the tests, and regenerate the lock file
+(instructions at its top).
 
 ## Development
 

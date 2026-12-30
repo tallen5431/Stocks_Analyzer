@@ -1,0 +1,41 @@
+# Exact versions of every package (direct and indirect), tested together.
+# Start.sh installs from this file. Regenerate after changing requirements.txt:
+#   python3 -m venv /tmp/lock && /tmp/lock/bin/pip install -r requirements.txt && /tmp/lock/bin/pip freeze
+annotated-doc==0.0.7
+annotated-types==0.9.0
+anyio==4.17.0
+beautifulsoup4==4.15.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+cryptography==51.0.1
+curl_cffi==0.18.0
+fastapi==0.170.8
+h11==0.16.0
+idna==3.22
+lxml==6.2.1
+numpy==2.6.0
+opentelemetry-api==1.46.2
+pandas==3.1.2
+peewee==4.5.5
+platformdirs==4.16.0
+protobuf==7.37.1
+pycparser==3.12
+pydantic==2.14.4
+pydantic_core==2.50.5
+PyOTP==2.12.5
+python-dateutil==4.0.0
+python-dotenv==1.2.5
+pytz==2026.6
+requests==2.34.2
+robin-stocks==3.4.0
+soupsieve==4.1.6
+starlette==1.11.2
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.1
+uvicorn==0.58.0
+websockets==17.4
+yfinance==1.9.0

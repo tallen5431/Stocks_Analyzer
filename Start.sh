@@ -15,10 +15,14 @@ fi
 
 # Reinstall only when requirements.txt changed (e.g. after a git update).
 REQ_STAMP="$APP_DIR/.venv/.requirements-installed"
-if [[ ! -f "$REQ_STAMP" || requirements.txt -nt "$REQ_STAMP" ]]; then
-  echo "[SETUP] Installing requirements..."
+if [[ ! -f "$REQ_STAMP" || requirements.txt -nt "$REQ_STAMP" || requirements.lock -nt "$REQ_STAMP" ]]; then
+  echo "[SETUP] Installing pinned requirements..."
   "$VENV_PY" -m pip install --upgrade pip >/dev/null
-  "$VENV_PY" -m pip install -r requirements.txt
+  # Exact tested versions of everything; fall back to the direct pins if the lock can't install here.
+  if ! "$VENV_PY" -m pip install -r requirements.lock; then
+    echo "[SETUP] requirements.lock failed to install; falling back to requirements.txt"
+    "$VENV_PY" -m pip install -r requirements.txt
+  fi
   touch "$REQ_STAMP"
 fi
 

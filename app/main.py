@@ -19,7 +19,7 @@ from datetime import timezone
 import numpy as np
 import pandas as pd
 
-from . import (auth, config, derivatives, events, indicators, intraday, iv_logger, journal, options_data,
+from . import (auth, config, derivatives, diagnostics, events, indicators, intraday, iv_logger, journal, options_data,
                options_history,
                portfolio, prices, probability as pr, robinhood, screener, strategy, universe, zerodte)
 
@@ -72,9 +72,17 @@ def health():
     now = datetime.now(pr.ET)
     hm = now.strftime("%H:%M")
     market_open = now.weekday() < 5 and "09:30" <= hm < "16:00" and not events.is_market_holiday(now.date())
+    diag = diagnostics.run()
     return {"ok": True, "provider": config.DATA_PROVIDER, "source": options_data.source(),
             "market_open": market_open, "et_time": hm,
+            "status": {"worst": diag["worst"], "headline": diag["headline"], "counts": diag["counts"]},
+            "robinhood": robinhood.client.status(),
             "snapshot_updated_at": snap.get("updated_at"), "rows": len(snap.get("rows", []))}
+
+
+@app.get("/api/diagnostics")
+def get_diagnostics():
+    return diagnostics.run()
 
 
 # --- Screener -----------------------------------------------------------------

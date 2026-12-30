@@ -386,11 +386,17 @@ async function loadRobinhood() {
     body.hidden = true;
     const why = st.reason === 'expired' ? '<p><b>Your Robinhood session expired.</b></p>'
       : st.reason === 'error' ? `<p><b>${fmt.esc(st.error)}</b></p>` : '<p><b>Not connected to Robinhood.</b></p>';
-    $('#rhStatus').innerHTML = why + LOGIN_HELP;
+    $('#rhStatus').className = `notice ${st.reason === 'not_logged_in' ? '' : 'error'}`;
+    $('#rhStatus').innerHTML = why + (st.reason === 'not_logged_in' ? '' : '<p>Live quotes have fallen back to Yahoo (about 15 minutes delayed).</p>') + LOGIN_HELP;
     $('#rhRetry').onclick = loadRobinhood;
     return;
   }
-  $('#rhStatus').innerHTML = `Connected to Robinhood (read-only use). Session expires in ${st.expires_in_hours} h.
+  $('#rhStatus').className = `notice ${st.renewal_failed ? 'error' : st.expiring_soon ? 'warn' : ''}`;
+  $('#rhStatus').innerHTML = (st.expiring_soon || st.renewal_failed
+    ? `<b>Robinhood session expires in ${st.expires_in_hours < 48 ? Math.round(st.expires_in_hours) + ' hours' : (st.expires_in_hours / 24).toFixed(1) + ' days'}.</b>
+       ${st.renewal_failed ? 'Automatic renewal failed: log in again before then (on the server: <code>.venv/bin/python -m app.rh_login</code>), or live data falls back to Yahoo (delayed).'
+         : 'The app will try to renew it automatically during the last day.'}<br>` : '') +
+    `Connected to Robinhood (read-only use). Session expires in ${st.expires_in_hours} h.
     <button id="rhDisconnect" class="ghost">Disconnect</button>`;
   $('#rhDisconnect').onclick = async () => {
     if (confirm('Delete the saved Robinhood session from this server?')) {
@@ -1009,14 +1015,49 @@ setInterval(() => {
 
 document.getElementById('glossary').innerHTML = GLOSSARY.map(([k, v]) => `<dt>${fmt.esc(k)}</dt><dd>${fmt.esc(v)}</dd>`).join('');
 
+// ---- Status tab (diagnostics) ----
+const ICONS = { ok: '✓', info: 'i', warn: '!', error: '✕' };
+async function loadDiagnostics() {
+  $('#diagInfo').textContent = 'Checking…';
+  try {
+    const d = await api('/api/diagnostics');
+    const c = d.counts;
+    $('#diagInfo').textContent = `Checked ${new Date(d.checked_at).toLocaleTimeString()}`;
+    $('#diagSummary').innerHTML = `<div class="diag-summary ${d.worst === 'error' ? 'down' : ''}">` +
+      (c.error ? `${c.error} problem${c.error > 1 ? 's' : ''}` : c.warn ? `${c.warn} warning${c.warn > 1 ? 's' : ''}` : 'Everything is working') +
+      (c.error && c.warn ? `, ${c.warn} warning${c.warn > 1 ? 's' : ''}` : '') + '</div>';
+    const order = { error: 0, warn: 1, info: 2, ok: 3 };
+    $('#diagChecks').innerHTML = [...d.checks].sort((a, b) => order[a.level] - order[b.level]).map((k) =>
+      `<div class="check ${k.level}"><div class="ic">${ICONS[k.level]}</div><div>
+        <div class="area">${fmt.esc(k.area)}</div><div class="t">${fmt.esc(k.title)}</div>
+        ${k.detail ? `<div class="d">${fmt.esc(k.detail)}</div>` : ''}
+        ${k.fix ? `<div class="fix">Fix: ${/[./]\w|python|bin\//.test(k.fix) && !/ → /.test(k.fix) ? `<code>${fmt.esc(k.fix)}</code>` : fmt.esc(k.fix)}</div>` : ''}
+      </div></div>`).join('');
+    const s = d.storage;
+    $('#diagStorage').innerHTML = `<thead><tr><th class="l">Data file</th><th>Size</th></tr></thead><tbody>` +
+      Object.entries(s.files).map(([k, v]) => `<tr><td class="l">${fmt.esc(k)}</td><td>${(v / 1e6).toFixed(1)} MB</td></tr>`).join('') +
+      `<tr><td class="l"><b>Free disk space</b></td><td><b>${(s.free_bytes / 1e9).toFixed(1)} GB</b></td></tr></tbody>`;
+    $('#diagPackages').innerHTML = `<thead><tr><th class="l">Package</th><th>Pinned</th><th>Installed</th></tr></thead><tbody>` +
+      d.packages.map((p) => `<tr><td class="l">${fmt.esc(p.package)}</td><td>${fmt.esc(p.pinned)}</td>
+        <td class="${p.installed === p.pinned ? '' : 'down'}">${fmt.esc(p.installed || 'missing')}</td></tr>`).join('') + '</tbody>';
+  } catch (err) { $('#diagInfo').textContent = err.message; }
+}
+$('#diagRun').onclick = () => { loadDiagnostics(); updateStatus(); };
+
 // ---- Header status: market open/closed, data source ----
 async function updateStatus() {
   try {
     const h = await api('/api/health');
     const src = { robinhood: 'Robinhood (live)', yfinance: 'Yahoo (delayed ~15 min)', demo: 'demo data' }[h.source] || h.source;
     const pill = $('#statusPill');
-    pill.className = `pill ${h.market_open ? 'open' : 'closed'}`;
-    pill.innerHTML = `<span class="dot"></span>${h.market_open ? 'Market open' : 'Market closed'} · ${fmt.esc(src)}`;
+    const worst = h.status ? h.status.worst : 'ok';
+    const problem = worst === 'warn' || worst === 'error';
+    pill.className = `pill ${h.market_open ? 'open' : 'closed'} ${problem ? worst : ''}`;
+    pill.innerHTML = problem
+      ? `${worst === 'error' ? '✕' : '!'} ${fmt.esc(h.status.headline)}`
+      : `<span class="dot"></span>${h.market_open ? 'Market open' : 'Market closed'} · ${fmt.esc(src)}`;
+    pill.title = problem ? 'Click for details (Status tab)' : 'Market state and where live data comes from';
+    pill.onclick = problem ? () => switchTab('status') : null;
   } catch { /* signed out or offline: leave as is */ }
 }
 setInterval(() => { if (!document.hidden) updateStatus(); }, 60000);
@@ -1043,6 +1084,7 @@ function switchTab(name) {
   if (name === 'sectors') loadSectors();
   if (name === 'portfolio') loadPortfolio();
   if (name === 'journal') { loadJournal(); loadOptions(); }
+  if (name === 'status') loadDiagnostics();
   if (name === 'zerodte') zInit();
   if (name === 'odds') { loadIvLogStatus(); if (!odds) oddsExpirations(); }
   if (name === 'robinhood') loadRobinhood();

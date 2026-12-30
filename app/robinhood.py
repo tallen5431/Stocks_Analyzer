@@ -28,6 +28,9 @@ API = "https://api.robinhood.com"
 CLIENT_ID = "c82SH0WZOsabOXGP2sxqcj34FxkvfnWRZBKlBjFS"  # Robinhood web client id (as used by robin_stocks)
 SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 QUOTE_TTL, CHAIN_TTL, POSITIONS_TTL, INSTRUMENTS_TTL = 30, 60, 60, 6 * 3600
+RENEW_BEFORE = 24 * 3600     # start trying to renew the session a day before it expires...
+RENEW_RETRY = 3600           # ...at most once an hour
+WARN_BEFORE_HOURS = 48       # warn in the UI from two days out
 
 
 class NotConnected(Exception):
@@ -44,6 +47,7 @@ class Client:
         self._lock = threading.Lock()
         self.last_error: str | None = None
         self._error_mtime: float | None = None  # session-file mtime when the error happened
+        self.last_refresh: dict | None = None    # {"at", "ok", "detail"} of the latest renewal attempt
 
     # ---- session ---------------------------------------------------------------
     @property
@@ -70,13 +74,26 @@ class Client:
         if not s:
             return {"connected": False, "reason": "not_logged_in"}
         left = s.get("expires_at", 0) - time.time()
+        lr = self.last_refresh
         return {"connected": left > 0 and not self.last_error,
                 "reason": "expired" if left <= 0 else ("error" if self.last_error else None),
                 "expires_at": s.get("expires_at"), "expires_in_hours": round(left / 3600, 1),
-                "error": self.last_error}
+                "expiring_soon": 0 < left < WARN_BEFORE_HOURS * 3600,
+                "renewal_failed": bool(lr and not lr["ok"]),
+                "last_renewal": lr, "error": self.last_error}
+
+    def _may_retry_refresh(self) -> bool:
+        lr = self.last_refresh
+        return not lr or lr["ok"] or time.time() - lr["at"] > RENEW_RETRY
 
     def _refresh(self, s: dict) -> dict | None:
         """Best effort: renew the token with the refresh token. Returns new session or None."""
+        result = self._refresh_inner(s)
+        self.last_refresh = {"at": time.time(), "ok": result is not None,
+                             "detail": "renewed" if result else "Robinhood did not renew the session"}
+        return result
+
+    def _refresh_inner(self, s: dict) -> dict | None:
         if not s.get("refresh_token"):
             return None
         payload = {"grant_type": "refresh_token", "refresh_token": s["refresh_token"],
@@ -108,7 +125,7 @@ class Client:
         s = self._session()
         if not s:
             raise NotConnected("Not logged in. Run: .venv/bin/python -m app.rh_login")
-        if s.get("expires_at", 0) - time.time() < 600:  # within 10 minutes of expiry
+        if s.get("expires_at", 0) - time.time() < RENEW_BEFORE and self._may_retry_refresh():
             s = self._refresh(s) or s
         if not url.startswith(API + "/"):
             raise ValueError("refusing non-Robinhood URL")

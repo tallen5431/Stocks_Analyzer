@@ -200,3 +200,12 @@ def test_health_reports_market_state_and_source(client):
     from datetime import date
     from app import events
     assert events.is_market_holiday(date(2026, 12, 25)) and not events.is_market_holiday(date(2026, 12, 30))
+
+
+def test_diagnostics_endpoint_and_health_summary(client):
+    d = client.get("/api/diagnostics").json()
+    assert d["worst"] in ("ok", "info", "warn", "error") and d["checks"] and d["packages"]
+    areas = {c["area"] for c in d["checks"]}
+    assert {"Robinhood", "Data source", "Intraday collector", "Daily IV log", "Storage", "Packages"} <= areas
+    h = client.get("/api/health").json()
+    assert h["status"]["worst"] == d["worst"] and "headline" in h["status"]

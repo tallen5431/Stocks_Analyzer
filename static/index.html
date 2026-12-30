@@ -19,6 +19,7 @@
       <button data-tab="portfolio">Portfolio</button>
       <button data-tab="screener" class="active">Screener</button>
       <button data-tab="sectors">Sectors</button>
+      <button data-tab="status">Status</button>
     </nav>
   </header>
 
@@ -210,6 +211,20 @@
       <h3>Round trips</h3>
       <div class="table-wrap"><table id="optTrips"></table></div>
     </div>
+      </details>
+    </section>
+
+    <section id="tab-status" class="tab">
+      <div class="filters">
+        <button id="diagRun">↻ Check again</button>
+        <span id="diagInfo" class="hint"></span>
+      </div>
+      <div id="diagSummary"></div>
+      <div id="diagChecks" class="checks"></div>
+      <details class="data-panel">
+        <summary>Storage and package versions</summary>
+        <div class="table-wrap"><table id="diagStorage"></table></div>
+        <div class="table-wrap" style="margin-top:8px"><table id="diagPackages"></table></div>
       </details>
     </section>
 
