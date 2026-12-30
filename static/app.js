@@ -191,8 +191,11 @@ $('#clearPf').onclick = async () => {
 
 // ---- Detail dialog ----
 let charts = [];
+let detailSymbol = null;
 async function openDetail(symbol) {
-  const d = await api(`/api/stock/${encodeURIComponent(symbol)}`);
+  detailSymbol = symbol;
+  const d = await api(`/api/stock/${encodeURIComponent(symbol)}?window=${$('#dWindow').value}`);
+  if (detailSymbol !== symbol) return;
   const s = d.summary;
   $('#dTitle').textContent = `${d.symbol} ${fmt.num(s.price)}`;
   $('#dSub').textContent = [d.name, d.sector, d.industry, `as of ${s.as_of}`].filter(Boolean).join(' · ');
@@ -206,15 +209,59 @@ async function openDetail(symbol) {
     watchlist = new Set(await api('/api/watchlist', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([...watchlist]) }));
     updateWatch(); renderScreener();
   };
-  $('#detail').showModal();
-  drawCharts(d.chart);
+  if (!$('#detail').open) $('#detail').showModal();
+  $('#dTrend').innerHTML = trendText(d.symbol, d.trend.summary, `${d.trend.window}-day`);
+  drawCharts(d.chart, d.trend);
+}
+$('#dWindow').onchange = () => { if (detailSymbol) openDetail(detailSymbol); };
+
+// One-line plain-language reading of the latest speed and acceleration.
+function trendText(sym, s, windowLabel) {
+  if (!s || s.speed == null) return '<span class="muted">Not enough data yet.</span>';
+  const cls = s.state.startsWith('rising') ? 'up' : s.state.startsWith('falling') ? 'down' : '';
+  const since = !s.direction_since ? null
+    : s.unit === '%/hour' ? s.direction_since.slice(11, 16) : s.direction_since.replace(' 00:00', '');
+  return `<span class="${cls}">${fmt.esc(sym)} ${fmt.esc(s.state)}</span>: ` +
+    `${s.speed >= 0 ? '+' : ''}${s.speed.toFixed(s.unit === '%/hour' ? 3 : 2)}${s.unit}, ` +
+    `${s.pace_vs_usual.toFixed(1)}× its usual pace` +
+    `<div class="sub">${windowLabel} slope.${s.turned_recently ? ' Direction changed in the last few bars.' : ''}` +
+    `${since ? ` Moving this way since ${fmt.esc(since)}.` : ''}</div>`;
 }
 
-function drawCharts(c) {
+// Speed / acceleration histograms, kept in step with a main chart by TIME (not bar
+// position: these series start later than the price, because each needs a full window).
+function addTrendCharts(mainChart, trend, speedEl, accelEl, extra = {}) {
+  const opts = { ...chartOpts(), ...extra };
+  const fmtFor = (pts) => {
+    const big = Math.max(...pts.map((p) => Math.abs(p.value)), 1e-9);
+    const precision = Math.min(5, Math.max(0, 2 - Math.floor(Math.log10(big))));
+    return { type: 'price', precision, minMove: 10 ** -precision };
+  };
+  const sp = LightweightCharts.createChart(speedEl, opts);
+  sp.addHistogramSeries({ priceFormat: fmtFor(trend.speed) })
+    .setData(trend.speed.map((p) => ({ ...p, color: p.value >= 0 ? '#148a4b' : '#c7372f' })));
+  const ac = LightweightCharts.createChart(accelEl, opts);
+  ac.addHistogramSeries({ priceFormat: fmtFor(trend.accel) })
+    .setData(trend.accel.map((p) => ({ ...p, color: p.value >= 0 ? '#2f6fed' : '#e0a800' })));
+  syncByTime([mainChart, sp, ac]);
+  return [sp, ac];
+}
+
+function syncByTime(list) {
+  let busy = false;
+  list.forEach((src) => src.timeScale().subscribeVisibleTimeRangeChange((r) => {
+    if (busy || !r) return;
+    busy = true;
+    list.forEach((dst) => { if (dst !== src) { try { dst.timeScale().setVisibleRange(r); } catch { /* not drawn yet */ } } });
+    busy = false;
+  }));
+}
+
+function drawCharts(c, trend) {
   charts.forEach((ch) => ch.remove()); charts = [];
   if (!window.LightweightCharts) { $('#chart').textContent = 'Chart library failed to load.'; return; }
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-  const opts = { layout: { background: { color: 'transparent' }, textColor: dark ? '#9399a6' : '#6b6f7a' },
+  const opts = { rightPriceScale: { minimumWidth: 78 }, layout: { background: { color: 'transparent' }, textColor: dark ? '#9399a6' : '#6b6f7a' },
     grid: { vertLines: { visible: false }, horzLines: { color: dark ? '#2a2e36' : '#e3e4e8' } }, autoSize: true };
   const main = LightweightCharts.createChart($('#chart'), opts);
   main.addCandlestickSeries().setData(c.candles);
@@ -224,8 +271,16 @@ function drawCharts(c) {
   const r = rsi.addLineSeries({ color: '#8b5cf6', lineWidth: 1, title: 'RSI' });
   r.setData(c.rsi14);
   [30, 70].forEach((p) => r.createPriceLine({ price: p, color: '#888', lineStyle: 2, lineWidth: 1 }));
-  main.timeScale().subscribeVisibleLogicalRangeChange((range) => range && rsi.timeScale().setVisibleLogicalRange(range));
   charts = [main, rsi];
+  if (trend) charts.push(...addTrendCharts(main, trend, $('#speedChart'), $('#accelChart')));
+  else syncByTime([main, rsi]);
+  if (trend) syncByTime([main, rsi]);
+  // Show the last ~6 months by default; scroll or pinch to see more.
+  const last = c.candles.length ? c.candles[c.candles.length - 1].time : null;
+  if (last) {
+    const from = new Date(last); from.setMonth(from.getMonth() - 6);
+    main.timeScale().setVisibleRange({ from: from.toISOString().slice(0, 10), to: last });
+  }
 }
 $('#dClose').onclick = () => $('#detail').close();
 
@@ -400,7 +455,8 @@ const pctA = (v) => v == null ? '—' : (v * 100).toFixed(Math.abs(v) < 0.01 ? 2
 const chartOpts = () => {
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
   return { layout: { background: { color: 'transparent' }, textColor: dark ? '#9399a6' : '#6b6f7a' },
-    grid: { vertLines: { visible: false }, horzLines: { color: dark ? '#2a2e36' : '#e3e4e8' } }, autoSize: true };
+    grid: { vertLines: { visible: false }, horzLines: { color: dark ? '#2a2e36' : '#e3e4e8' } }, autoSize: true,
+    rightPriceScale: { minimumWidth: 78 } };
 };
 
 async function oddsExpirations() {
@@ -649,6 +705,7 @@ async function loadZ(fromTimer = false) {
   const params = new URLSearchParams({ days: $('#zDays').value });
   if ($('#zAt').value) params.set('at', $('#zAt').value);
   if (zTargets.length) params.set('targets', zTargets.join(','));
+  params.set('trend_window', $('#zTrendWindow').value);
   $('#zInfo').textContent = 'Loading…';
   try {
     const data = await api(`/api/zerodte/${encodeURIComponent(sym)}?${params}`);
@@ -733,10 +790,18 @@ function renderZ() {
     $('#zRecord').innerHTML = '<tbody><tr><td class="muted l">No completed days of snapshots yet. They are taken every 15 minutes during market hours; the first results appear after the next close.</td></tr></tbody>';
     $('#zRecordNote').textContent = '';
   }
+  const live = zData.in_session || !zData.chart_date;
+  $('#zChartNote').textContent = live
+    ? "Today's price. Lines: price ± the 0DTE straddle (the move priced in for the rest of today)."
+    : `Market closed: showing the last session (${zData.chart_date}). Lines: price ± the current 0DTE straddle.`;
+  $('#zTrend').innerHTML = zData.trend ? trendText(zData.symbol, zData.trend.summary, `${zData.trend.window_minutes}-minute`)
+    : '<span class="muted">No intraday bars yet.</span>';
   drawZChart();
 }
 
+let zTrendCharts = [];
 function drawZChart() {
+  zTrendCharts.forEach((c) => c.remove()); zTrendCharts = [];
   if (zChart) { zChart.remove(); zChart = null; }
   const el = $('#zChart');
   if (!zData.chart.length || !window.LightweightCharts) { el.style.height = '0'; return; }
@@ -748,6 +813,11 @@ function drawZChart() {
   if (f && f.straddle) {
     [[zData.spot + f.straddle, 'straddle high'], [zData.spot - f.straddle, 'straddle low']].forEach(([p, t]) =>
       line.createPriceLine({ price: p, color: '#e0a800', lineStyle: 2, lineWidth: 1, title: t }));
+  }
+  const t = zData.trend;
+  if (t) {
+    zTrendCharts = addTrendCharts(zChart, t, $('#zSpeedChart'), $('#zAccelChart'),
+      { timeScale: { timeVisible: true, secondsVisible: false } });
   }
   zChart.timeScale().fitContent();
 }
@@ -806,6 +876,7 @@ async function loadEvents() {
 $('#zLoad').onclick = loadZ;
 $('#zSym').onchange = () => { zTargets = []; loadZ(); };
 $('#zDays').onchange = loadZ;
+$('#zTrendWindow').onchange = () => loadZ();
 $('#zAddTarget').onclick = () => { const v = parseFloat($('#zTarget').value); if (v > 0) { zTargets = [...zTargets, v].slice(-5); $('#zTarget').value = ''; loadZ(); } };
 $('#zAuto').onchange = () => {
   clearInterval(zTimer); zTimer = null;

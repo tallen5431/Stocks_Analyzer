@@ -45,6 +45,12 @@ dialog::backdrop { background: rgba(0,0,0,.4); }
 .detail-head { display: flex; justify-content: space-between; align-items: start; margin-bottom: 12px; }
 .detail-head h2 { margin: 0; }
 #chart { height: 360px; } #rsiChart { height: 120px; margin-top: 8px; }
+#speedChart, #zSpeedChart { height: 130px; } #accelChart, #zAccelChart { height: 110px; }
+.trend-head { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.trend-head h3 { margin: 0; }
+.trend-line { font-size: 16px; font-weight: 600; margin: 8px 0 4px; }
+.trend-line .sub { font-size: 12px; font-weight: 400; color: var(--muted); }
+.panel-label { font-size: 12px; color: var(--muted); margin-top: 6px; }
 footer { color: var(--muted); font-size: 12px; padding: 16px; text-align: center; }
 h3 { font-size: 14px; margin: 20px 0 8px; }
 .notice { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 12px; }

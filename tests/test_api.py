@@ -178,3 +178,17 @@ def test_missing_token_does_not_count_toward_throttle(client):
         for _ in range(15):
             assert anon.get("/api/screener").status_code == 401          # no token at all
         assert anon.get("/api/screener", headers={"Authorization": "Bearer test-token"}).status_code == 200
+
+
+def test_speed_and_acceleration_endpoints(client):
+    d = client.get("/api/stock/SPY?window=20").json()
+    t = d["trend"]
+    assert t["window"] == 20 and t["unit"] == "%/day" and len(t["speed"]) > 400 and t["accel"]
+    assert t["summary"]["state"] and "pace_vs_usual" in t["summary"]
+    assert client.get("/api/stock/SPY?window=7").status_code == 400
+    from app import intraday
+    intraday.backfill()
+    z = client.get("/api/zerodte/SPY?trend_window=30").json()
+    assert z["trend"]["unit"] == "%/hour" and z["trend"]["speed"] and z["chart"]
+    assert z["trend"]["speed"][-1]["time"] == z["chart"][-1]["time"]   # same time axis as the price
+    assert client.get("/api/zerodte/SPY?trend_window=7").status_code == 400

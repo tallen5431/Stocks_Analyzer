@@ -17,8 +17,10 @@ import threading
 from datetime import timezone
 
 import numpy as np
+import pandas as pd
 
-from . import (auth, config, events, indicators, intraday, iv_logger, journal, options_data, options_history,
+from . import (auth, config, derivatives, events, indicators, intraday, iv_logger, journal, options_data,
+               options_history,
                portfolio, prices, probability as pr, robinhood, screener, strategy, universe, zerodte)
 
 STATIC_DIR = config.BASE_DIR / "static"
@@ -103,7 +105,7 @@ def get_universe():
 # --- Single stock ---------------------------------------------------------------
 
 @app.get("/api/stock/{symbol}")
-def get_stock(symbol: str):
+def get_stock(symbol: str, window: int = 10):
     symbol = symbol.strip().upper().replace(".", "-")
     if not symbol.replace("-", "").isalnum() or len(symbol) > 10:
         raise HTTPException(400, "Invalid symbol")
@@ -117,7 +119,17 @@ def get_stock(symbol: str):
         "name": info.get("name"), "sector": info.get("sector"), "industry": info.get("industry"),
         "summary": indicators.summarize(bars, bench["Close"] if bench is not None else None),
         "chart": indicators.chart_series(bars),
+        "trend": _daily_trend(bars, window),
     }
+
+
+def _daily_trend(bars, window: int) -> dict:
+    if window not in (5, 10, 20, 50):
+        raise HTTPException(400, "window must be 5, 10, 20 or 50 days")
+    speed, accel = derivatives.speed_and_accel(bars["Close"], window, per=1)
+    day = lambda t: t.strftime("%Y-%m-%d")
+    return {"window": window, "unit": "%/day", "speed": derivatives.to_points(speed, day),
+            "accel": derivatives.to_points(accel, day), "summary": derivatives.describe(speed, accel, "%/day")}
 
 
 # --- Watchlist ------------------------------------------------------------------
@@ -429,7 +441,8 @@ def _hhmm(at: str | None) -> str | None:
 
 
 @app.get("/api/zerodte/{symbol}")
-def get_zerodte(symbol: str, at: str | None = None, targets: str | None = None, days: str = "all"):
+def get_zerodte(symbol: str, at: str | None = None, targets: str | None = None, days: str = "all",
+                trend_window: int = 15):
     from datetime import date, datetime
     symbol = _sym(symbol)
     if days not in ("all", "normal", "events"):
@@ -477,14 +490,24 @@ def get_zerodte(symbol: str, at: str | None = None, targets: str | None = None, 
     if straddle and win.get("count"):
         exceed = float(np.mean(np.abs(win["end"] - 1) > straddle / spot))
 
-    chart = []
+    if trend_window not in (5, 15, 30, 60):
+        raise HTTPException(400, "trend_window must be 5, 15, 30 or 60 minutes")
+    chart, trend, chart_date = [], None, None
     try:
-        tb = intraday.today_bars(symbol) if in_session or config.DATA_PROVIDER == "demo" else None
-        if tb is not None and not tb.empty:
-            chart = [{"time": int(ts.replace(tzinfo=timezone.utc).timestamp()), "value": round(float(v), 4)}
-                     for ts, v in tb["Close"].items()]
-    except Exception:
-        pass
+        closes = _session_closes(symbol, in_session)
+        if closes is not None and len(closes):
+            chart_date = closes.index[-1].strftime("%Y-%m-%d")
+            # ET clock times shown as-is: lightweight-charts displays UTC, so label ET as UTC.
+            et_time = lambda ts: int(ts.replace(tzinfo=timezone.utc).timestamp())
+            chart = [{"time": et_time(ts), "value": round(float(v), 4)} for ts, v in closes.items()]
+            step = max(int(round((closes.index[1] - closes.index[0]).total_seconds() / 60)), 1) if len(closes) > 1 else 1
+            n = max(3, int(round(trend_window / step)))
+            speed, accel = derivatives.speed_and_accel(closes, n, per=60 / step)
+            trend = {"window_minutes": trend_window, "unit": "%/hour", "bar_minutes": step,
+                     "speed": derivatives.to_points(speed, et_time), "accel": derivatives.to_points(accel, et_time),
+                     "summary": derivatives.describe(speed, accel, "%/hour")}
+    except Exception as exc:
+        print(f"[zerodte] chart/trend unavailable: {exc}")
 
     ev = events.all_events()
     return {
@@ -494,8 +517,22 @@ def get_zerodte(symbol: str, at: str | None = None, targets: str | None = None, 
         "history": {k: win.get(k) for k in ("count", "first", "last", "median_abs", "mean_abs", "p80_abs", "p95_abs")},
         "straddle_exceeded_hist": exceed, "days_filter": days,
         "odds": odds, "record": zerodte.straddle_record(symbol), "vix": zerodte.vix_context(),
-        "chart": chart,
+        "chart": chart, "chart_date": chart_date, "trend": trend,
     }
+
+
+def _session_closes(symbol: str, in_session: bool):
+    """Today's 1-minute closes while the market is open (or in demo mode); otherwise the
+    last complete stored session, so the chart isn't blank after hours."""
+    if in_session or config.DATA_PROVIDER == "demo":
+        tb = intraday.today_bars(symbol)
+        if tb is not None and not tb.empty:
+            return tb["Close"]
+    bars = intraday.load_bars(symbol)
+    if bars.empty:
+        return None
+    last = bars[bars["date"] == bars["date"].iloc[-1]]
+    return pd.Series(last["close"].to_numpy(), index=pd.to_datetime(last["ts"]))
 
 
 @app.get("/api/intraday")

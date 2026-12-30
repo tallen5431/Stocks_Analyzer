@@ -70,7 +70,20 @@
         <div id="zEvent"></div>
         <div id="zCards" class="cards"></div>
         <div id="zChart"></div>
-        <p class="hint">Today's price. Lines: price ± the 0DTE straddle (the move priced in for the rest of today).</p>
+        <p class="hint" id="zChartNote">Today's price. Lines: price ± the 0DTE straddle (the move priced in for the rest of today).</p>
+        <div class="trend-head">
+          <h3>Intraday speed &amp; acceleration</h3>
+          <select id="zTrendWindow" title="How many minutes each slope is measured over">
+            <option value="5">5-min</option><option value="15" selected>15-min</option>
+            <option value="30">30-min</option><option value="60">60-min</option>
+          </select>
+        </div>
+        <div id="zTrend" class="trend-line"></div>
+        <div class="panel-label">Speed <span class="hint">% per hour</span></div>
+        <div id="zSpeedChart"></div>
+        <div class="panel-label">Acceleration <span class="hint">+ = slope increasing, − = slope decreasing</span></div>
+        <div id="zAccelChart"></div>
+        <p class="hint">Speed = the slope of the price over the window (how fast it is moving). Acceleration = how that slope is changing. When acceleration turns against the speed (rising but slowing, or falling but slowing), the move is losing steam, which often shows up before the price itself turns. Both use only past prices, so they lag a little; they describe the move, they don't predict it.</p>
         <h3>Odds by the close <span class="hint" id="zBasis"></span></h3>
         <div class="filters">
           <input id="zTarget" type="number" step="any" placeholder="Add a strike / price" size="14">
@@ -234,6 +247,19 @@
     <div id="dStats" class="cards"></div>
     <div id="chart"></div>
     <div id="rsiChart"></div>
+    <div class="trend-head">
+      <h3>Speed &amp; acceleration <span class="hint">(1st and 2nd derivative of price)</span></h3>
+      <select id="dWindow" title="How many days each slope is measured over">
+        <option value="5">5-day</option><option value="10" selected>10-day</option>
+        <option value="20">20-day</option><option value="50">50-day</option>
+      </select>
+    </div>
+    <div id="dTrend" class="trend-line"></div>
+    <div class="panel-label">Speed <span class="hint">% per day</span></div>
+    <div id="speedChart"></div>
+    <div class="panel-label">Acceleration <span class="hint">+ = slope increasing, − = slope decreasing</span></div>
+    <div id="accelChart"></div>
+    <p class="hint">Speed = the slope of the price over the window (how fast it is moving). Acceleration = how that slope is changing. When acceleration turns against the speed (rising but slowing, or falling but slowing), the move is losing steam, which often shows up before the price itself turns. Both use only past prices, so they lag a little; they describe the move, they don't predict it.</p>
   </dialog>
 
   <footer>For information only, not financial advice. Data may be delayed or inaccurate.
